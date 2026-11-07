@@ -1,0 +1,131 @@
+# VELA MUSE – Deploy checklist
+
+For the release that adds: secrets in `secrets.properties`, role rules, UTC time, e-signatures,
+licenses + student supervision, Hair Journey and Salon Analytics.
+
+Work top to bottom. Steps marked **⚠** are the ones that break things if skipped.
+
+---
+
+## 0. Before you start (one-time decisions)
+
+- [ ] **⚠ Android application ID.** It is still `com.example.vela`. Google Play rejects `com.example.*`,
+      and the ID can never change after the first upload. Pick the real one now (the backend's store
+      link already assumes `com.velamuse.app`) and set it in `vela/android/app/build.gradle.kts`
+      (`namespace` + `applicationId`) and the iOS bundle ID in Xcode.
+- [ ] Decide the release version, e.g. `1.1.0+2` (`version:` in `vela/pubspec.yaml`).
+
+## 1. Accounts and keys (Google Cloud, before building)
+
+- [ ] **⚠ New Gemini API key.** Google disabled the old one as leaked; Clarity AI does not work until
+      this is done. Create it in Google AI Studio and keep it for step 3. (Optional: an OpenAI key.)
+- [ ] **Restrict the Maps API key** (Cloud Console → Credentials): Android apps (package name + release
+      SHA-1) and iOS bundle ID; APIs: only Geocoding / Static Maps / Places that the app uses.
+      The old key was in source code, so creating a new restricted key is better than restricting the old one.
+- [ ] **⚠ Google Sign-In clients** in the same Cloud project as the Web client
+      `105192019909-p0tg27baj2binqiecbgcr8ec1fgl9b4l.apps.googleusercontent.com`:
+  - [ ] Android OAuth client with the package name and the **release** SHA-1 (and the Play App Signing SHA-1).
+  - [ ] iOS OAuth client; add its `GIDClientID` and reversed-client-ID URL scheme to `ios/Runner/Info.plist`
+        (not configured yet).
+  - The backend verifies ID tokens issued for the Web client ID (default). If you add more, set
+    `GOOGLE_OAUTH_CLIENT_IDS=id1,id2` in `secrets.properties`.
+
+## 2. Database (MySQL server) – see DATABASE_SETUP.md for details
+
+- [ ] **⚠ Backup first:** `mysqldump -u root -p --single-transaction vela_muse > vela_muse_$(date +%F).sql`
+- [ ] Create the `vela_app` user (DATABASE_SETUP.md §1); stop using root.
+- [ ] Change the **root password** (the old one was stored in plain text).
+- [ ] Turn on SSL if `have_ssl` = YES (§2).
+- [ ] **⚠ Firewall:** port 3306 open only to the app server's IP (§3).
+
+## 3. Backend server: secrets
+
+Create `secrets.properties` **next to the .war / in the folder you start it from** (or the same names as
+environment variables; if you deploy the .war into an external Tomcat, use environment variables):
+
+```properties
+DB_URL=jdbc:mysql://160.250.204.215:3306/vela_muse?sslMode=REQUIRED&serverTimezone=UTC
+DB_USERNAME=vela_app
+DB_PASSWORD=<new password>
+JWT_SECRET=<new random 64+ characters>      # changing it logs everyone out once
+SEAWEEDFS_S3_ACCESS_KEY=<rotated key>
+SEAWEEDFS_S3_SECRET_KEY=<rotated secret>
+GEMINI_API_KEY=<new key from step 1>
+OPENAI_API_KEY=
+```
+
+- [ ] Generate the JWT secret: `openssl rand -base64 64`
+- [ ] Rotate the SeaweedFS keys (they were in source code).
+- [ ] `chmod 600 secrets.properties`; it must never be committed (already in `.gitignore`).
+
+## 4. Backend: build and deploy
+
+- [ ] `cd velamuse && ./mvnw clean package` (tests now use an in-memory database, never the live one).
+- [ ] Keep the **previous .war** for rollback.
+- [ ] Deploy the new `target/velamuse-0.0.1-SNAPSHOT.war` and start it.
+- [ ] Log shows `Started VelamuseApplication` and no `APPLICATION FAILED`.
+      On first start Hibernate adds the new tables/columns (consultations, signatures, amendments,
+      supervision, licenses, salon time zone, AI settings). That is expected.
+- [ ] `curl https://api.velamuse.com/actuator/health` → `{"status":"UP"}`
+- [ ] `curl https://api.velamuse.com/actuator/env` → **401/403** (must not be public).
+
+## 5. Right after the first start
+
+- [ ] **⚠ Run the one-time time-zone SQL** (DATABASE_SETUP.md §4) to shift old rows from India time to UTC.
+      Run it once only.
+- [ ] Log in as admin → **AI Engine settings** → it should say the key comes from the server →
+      **Test connection** succeeds.
+- [ ] Admin → **Studios**: set each salon's **time zone** (default is Eastern).
+- [ ] Check there is at least one real admin account. (Public sign-up can no longer create admins;
+      promote one in the database if needed:
+      `UPDATE user_roles SET role='ROLE_ADMIN' WHERE user_id=<id>;`.)
+
+## 6. Mobile app: build
+
+- [ ] `version:` bumped in `pubspec.yaml` (step 0).
+- [ ] `dart_defines.json` (copy of `dart_defines.example.json`) with the **new restricted** Maps key;
+      `android/local.properties` has `MAPS_API_KEY=<same key>`.
+- [ ] **⚠ Release signing:** create an upload keystore and `android/key.properties`, and switch
+      `buildTypes.release.signingConfig` away from the debug key.
+- [ ] **⚠ Build against production:**
+      ```
+      flutter build appbundle --release --dart-define=ENV=prod --dart-define-from-file=dart_defines.json
+      flutter build ipa       --release --dart-define=ENV=prod --dart-define-from-file=dart_defines.json
+      ```
+- [ ] `flutter analyze` → no issues; `flutter test` → only `auth_integration_test` needs a live backend.
+
+## 7. Smoke test on real phones (prod backend)
+
+| Role | Check |
+|---|---|
+| Client | Sign up (email) · Google sign-in · Hair Journey loads · signed record opens |
+| Stylist | Profile → enter license (shows "Waiting for manager") · cannot sign until verified |
+| Manager | Users → license icon → verify stylist · Analytics loads · cannot create admins |
+| Stylist (verified) | Full consultation: photo-consent prompt → AI analysis → screen 09 signatures → locked |
+| Student | Consult → AI step asks for approval · stylist approves in hub · supervisor signs |
+| Admin | App versions edit works · audit log shows LICENSE_VERIFIED and sign-ins |
+
+- [ ] Times show in local US time (audit log, signed time), dates as MM/DD/YYYY.
+
+## 8. Release and retire old app versions
+
+- [ ] Publish to Play / App Store.
+- [ ] **⚠ Once the new version is live in both stores:** Admin → App versions → set
+      `minSupportedVersion` to the new version with force update on, for ANDROID and IOS.
+      Old versions cannot sign in with Google (no ID token), still carry the leaked keys,
+      and keep consultations only on the phone.
+
+## Rollback
+
+1. Stop the backend, redeploy the previous .war.
+2. If data looks wrong, restore the step-2 backup:
+   `mysql -u root -p vela_muse < vela_muse_<date>.sql` (new tables are ignored by the old version).
+3. The JWT secret change cannot be rolled back for users; they just log in again.
+
+## Known gaps (not blocking this release)
+
+- No PDF copy of signed consultations yet (the consent text promises one on request; the client can
+  view the signed record in Hair Journey).
+- Service catalog, bookings and reviews still live only on the phone.
+- Audit logs are admin-only (no salon-scoped view for managers yet).
+- Have a lawyer review the e-signature and photo-consent wording before launch.
