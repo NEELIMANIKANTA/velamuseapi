@@ -1,0 +1,355 @@
+package com.vela.academy;
+
+import com.vela.controller.StylistLicenseController;
+import com.vela.entity.Role;
+import com.vela.entity.User;
+import com.vela.repository.UserRepository;
+import com.vela.security.AccessRules;
+import com.vela.security.UserPrincipal;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.*;
+
+/**
+ * Vela Academy: lesson videos assigned per student, practice videos and grades.
+ * <ul>
+ *   <li>Educators (stylist, manager, admin) upload lessons and assign them to students of their salon.</li>
+ *   <li>Students watch assigned lessons and upload practice videos.</li>
+ *   <li>A licensed stylist or the manager of the salon grades practice (never their own).</li>
+ * </ul>
+ * Videos are compressed on the phone; the server accepts at most {@link #MAX_VIDEO_BYTES}.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AcademyService {
+
+    public static final long MAX_VIDEO_BYTES = 100L * 1024 * 1024;
+    private static final Set<String> VIDEO_TYPES = Set.of(
+            "video/mp4", "video/quicktime", "video/x-m4v", "video/3gpp", "video/webm");
+
+    private final VideoStore store;
+    private final VideoAssetRepository videos;
+    private final LessonRepository lessons;
+    private final LessonAssignmentRepository assignments;
+    private final PracticeSubmissionRepository practice;
+    private final UserRepository users;
+    private final AccessRules access;
+
+    // ------------------------------------------------------------------ who is who
+
+    private static boolean isEducator(UserPrincipal p) {
+        return AccessRules.isAdmin(p) || AccessRules.has(p, Role.ROLE_MANAGER) || AccessRules.has(p, Role.ROLE_STYLIST);
+    }
+
+    private static boolean isStudent(UserPrincipal p) {
+        return AccessRules.has(p, Role.ROLE_STUDENT);
+    }
+
+    private UserPrincipal educator() {
+        UserPrincipal p = access.current();
+        if (!isEducator(p)) throw new AccessDeniedException("Only stylists, managers and admins can do this");
+        return p;
+    }
+
+    private UserPrincipal grader() {
+        UserPrincipal p = access.current();
+        if (AccessRules.isAdmin(p) || AccessRules.has(p, Role.ROLE_MANAGER)) return p;
+        if (AccessRules.has(p, Role.ROLE_STYLIST)) {
+            if (StylistLicenseController.isLicensedProfessional(users.findById(p.getUserId()).orElse(null))) return p;
+            throw StylistLicenseController.notLicensed();
+        }
+        throw new AccessDeniedException("Only a licensed stylist or the salon manager can grade practice");
+    }
+
+    private static boolean sameSalon(UserPrincipal p, Long salonId) {
+        return AccessRules.isAdmin(p) || Objects.equals(p.getSalonId(), salonId);
+    }
+
+    // ------------------------------------------------------------------ videos
+
+    @Transactional
+    public Map<String, Object> uploadVideo(MultipartFile file, VideoAsset.Kind kind, Integer durationSeconds) throws IOException {
+        UserPrincipal p = access.current();
+        if (kind == VideoAsset.Kind.LESSON && !isEducator(p)) {
+            throw new AccessDeniedException("Only stylists, managers and admins can upload lessons");
+        }
+        if (kind == VideoAsset.Kind.PRACTICE && !isStudent(p) && !isEducator(p)) {
+            throw new AccessDeniedException("Only students can upload practice videos");
+        }
+        if (file == null || file.isEmpty()) throw new IllegalArgumentException("No video was sent");
+        if (file.getSize() > MAX_VIDEO_BYTES) {
+            throw new IllegalArgumentException("Video is larger than 100 MB. Please compress it and try again.");
+        }
+        String type = Optional.ofNullable(file.getContentType()).orElse("").toLowerCase(Locale.ROOT);
+        if (!VIDEO_TYPES.contains(type)) throw new IllegalArgumentException("Please upload an MP4 or MOV video");
+
+        String id = UUID.randomUUID().toString();
+        String folder = kind == VideoAsset.Kind.LESSON ? "lessons" : "practice";
+        String salonPart = p.getSalonId() != null ? p.getSalonId().toString() : "platform";
+        String key = folder + "/" + salonPart + "/" + id + (type.equals("video/quicktime") ? ".mov" : ".mp4");
+        try (InputStream in = file.getInputStream()) {
+            store.put(key, in, file.getSize(), type);
+        }
+        VideoAsset v = videos.save(VideoAsset.builder()
+                .id(id).kind(kind).salonId(p.getSalonId()).ownerUserId(p.getUserId())
+                .contentType(type).sizeBytes(file.getSize())
+                .durationSeconds(durationSeconds != null && durationSeconds > 0 && durationSeconds < 6 * 3600 ? durationSeconds : null)
+                .storageKey(key).build());
+        log.info("Video {} ({} bytes, {}) stored in {}", id, file.getSize(), kind, store.describe());
+        return videoJson(v);
+    }
+
+    /** Throws unless the caller may watch this video. */
+    @Transactional(readOnly = true)
+    public VideoAsset videoForPlayback(String videoId) {
+        UserPrincipal p = access.current();
+        VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Video not found"));
+        if (AccessRules.isAdmin(p) || Objects.equals(v.getOwnerUserId(), p.getUserId())) return v;
+        if (isEducator(p) && (v.getSalonId() == null || Objects.equals(v.getSalonId(), p.getSalonId()))) return v;
+        if (v.getKind() == VideoAsset.Kind.LESSON && isStudent(p)) {
+            boolean assigned = lessons.findByVideoId(videoId).stream()
+                    .anyMatch(l -> assignments.existsByLessonIdAndStudentUserId(l.getId(), p.getUserId()));
+            if (assigned) return v;
+        }
+        throw new AccessDeniedException("You can't watch this video");
+    }
+
+    public InputStream openRange(VideoAsset v, long start, long endInclusive) throws IOException {
+        return store.open(v.getStorageKey(), start, endInclusive);
+    }
+
+    // ------------------------------------------------------------------ lessons
+
+    @Transactional
+    public Map<String, Object> createLesson(String title, String description, String videoId) {
+        UserPrincipal p = educator();
+        if (title == null || title.isBlank()) throw new IllegalArgumentException("Give the lesson a title");
+        VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Upload the video first"));
+        if (v.getKind() != VideoAsset.Kind.LESSON || !Objects.equals(v.getOwnerUserId(), p.getUserId())) {
+            throw new AccessDeniedException("Use a lesson video you uploaded");
+        }
+        Lesson l = lessons.save(Lesson.builder()
+                .salonId(p.getSalonId()).title(title.trim())
+                .description(description != null ? description.trim() : null)
+                .videoId(videoId).createdByUserId(p.getUserId()).createdByName(p.getFullName()).build());
+        return lessonJson(l);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> library() {
+        UserPrincipal p = educator();
+        List<Lesson> list = AccessRules.isAdmin(p) && p.getSalonId() == null
+                ? lessons.findAllByOrderByCreatedAtDesc()
+                : lessons.findBySalonIdOrSalonIdIsNullOrderByCreatedAtDesc(p.getSalonId());
+        return list.stream().map(this::lessonJson).toList();
+    }
+
+    @Transactional
+    public void deleteLesson(Long lessonId) {
+        UserPrincipal p = educator();
+        Lesson l = lessons.findById(lessonId).orElseThrow(() -> new IllegalArgumentException("Lesson not found"));
+        boolean mayDelete = AccessRules.isAdmin(p) || Objects.equals(l.getCreatedByUserId(), p.getUserId())
+                || (AccessRules.has(p, Role.ROLE_MANAGER) && Objects.equals(l.getSalonId(), p.getSalonId()));
+        if (!mayDelete) throw new AccessDeniedException("Only the person who uploaded it or the manager can delete a lesson");
+        assignments.deleteAll(assignments.findByLessonId(lessonId));
+        lessons.delete(l);
+        videos.findById(l.getVideoId()).ifPresent(v -> {
+            store.delete(v.getStorageKey());
+            videos.delete(v);
+        });
+    }
+
+    /** Students of the educator's salon, for the assign picker. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> students() {
+        UserPrincipal p = educator();
+        List<User> list = p.getSalonId() != null
+                ? users.findBySalonIdAndRole(p.getSalonId(), Role.ROLE_STUDENT)
+                : users.findByRole(Role.ROLE_STUDENT);
+        return list.stream().filter(User::isActive)
+                .map(u -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("userId", u.getUserId());
+                    m.put("fullName", u.getFullName());
+                    m.put("email", u.getEmail());
+                    return m;
+                }).toList();
+    }
+
+    @Transactional
+    public Map<String, Object> assign(Long lessonId, List<Long> studentIds, LocalDate dueDate, boolean requirePractice) {
+        UserPrincipal p = educator();
+        Lesson l = lessons.findById(lessonId).orElseThrow(() -> new IllegalArgumentException("Lesson not found"));
+        if (l.getSalonId() != null && !sameSalon(p, l.getSalonId())) {
+            throw new AccessDeniedException("This lesson belongs to another salon");
+        }
+        if (studentIds == null || studentIds.isEmpty()) throw new IllegalArgumentException("Pick at least one student");
+        int added = 0;
+        for (Long sid : new LinkedHashSet<>(studentIds)) {
+            User s = users.findById(sid).orElseThrow(() -> new IllegalArgumentException("Student not found: " + sid));
+            if (!s.hasRole(Role.ROLE_STUDENT)) throw new IllegalArgumentException(s.getFullName() + " is not a student");
+            Long studentSalon = s.getSalon() != null ? s.getSalon().getSalonId() : null;
+            if (!sameSalon(p, studentSalon)) throw new AccessDeniedException(s.getFullName() + " is in another salon");
+            if (assignments.existsByLessonIdAndStudentUserId(lessonId, sid)) continue;
+            assignments.save(LessonAssignment.builder()
+                    .lessonId(lessonId).studentUserId(sid).salonId(studentSalon)
+                    .assignedByUserId(p.getUserId()).assignedByName(p.getFullName())
+                    .dueDate(dueDate).requirePractice(requirePractice).build());
+            added++;
+        }
+        Map<String, Object> m = lessonJson(l);
+        m.put("newlyAssigned", added);
+        return m;
+    }
+
+    // ------------------------------------------------------------------ student side
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> myAssignments() {
+        UserPrincipal p = access.current();
+        return assignments.findByStudentUserIdOrderByCreatedAtDesc(p.getUserId()).stream()
+                .map(a -> {
+                    Lesson l = lessons.findById(a.getLessonId()).orElse(null);
+                    if (l == null) return null;
+                    Map<String, Object> m = assignmentJson(a);
+                    m.put("lesson", lessonJson(l));
+                    return m;
+                }).filter(Objects::nonNull).toList();
+    }
+
+    @Transactional
+    public Map<String, Object> progress(Long assignmentId, Integer watchedSeconds, Boolean completed) {
+        UserPrincipal p = access.current();
+        LessonAssignment a = assignments.findById(assignmentId)
+                .orElseThrow(() -> new IllegalArgumentException("Assignment not found"));
+        if (!Objects.equals(a.getStudentUserId(), p.getUserId())) throw new AccessDeniedException("Not your lesson");
+        if (watchedSeconds != null && watchedSeconds > a.getWatchedSeconds()) a.setWatchedSeconds(watchedSeconds);
+        if (Boolean.TRUE.equals(completed) && a.getCompletedAt() == null) a.setCompletedAt(LocalDateTime.now());
+        return assignmentJson(assignments.save(a));
+    }
+
+    @Transactional
+    public Map<String, Object> submitPractice(Long assignmentId, String title, String videoId) {
+        UserPrincipal p = access.current();
+        if (!isStudent(p)) throw new AccessDeniedException("Only students submit practice");
+        VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Upload the video first"));
+        if (v.getKind() != VideoAsset.Kind.PRACTICE || !Objects.equals(v.getOwnerUserId(), p.getUserId())) {
+            throw new AccessDeniedException("Use a practice video you uploaded");
+        }
+        if (practice.existsByVideoId(videoId)) throw new IllegalArgumentException("This video was already submitted");
+        String name = title;
+        if (assignmentId != null) {
+            LessonAssignment a = assignments.findById(assignmentId)
+                    .orElseThrow(() -> new IllegalArgumentException("Assignment not found"));
+            if (!Objects.equals(a.getStudentUserId(), p.getUserId())) throw new AccessDeniedException("Not your lesson");
+            if (name == null || name.isBlank()) {
+                name = lessons.findById(a.getLessonId()).map(Lesson::getTitle).orElse("Practice");
+            }
+        }
+        if (name == null || name.isBlank()) throw new IllegalArgumentException("Give the practice a title");
+        return practiceJson(practice.save(PracticeSubmission.builder()
+                .assignmentId(assignmentId).studentUserId(p.getUserId()).studentName(p.getFullName())
+                .salonId(p.getSalonId()).title(name.trim()).videoId(videoId).build()));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> myPractice() {
+        UserPrincipal p = access.current();
+        return practice.findByStudentUserIdOrderByCreatedAtDesc(p.getUserId()).stream().map(this::practiceJson).toList();
+    }
+
+    // ------------------------------------------------------------------ grading
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> toGrade() {
+        UserPrincipal p = grader();
+        List<PracticeSubmission> list = AccessRules.isAdmin(p) && p.getSalonId() == null
+                ? practice.findByStatusOrderByCreatedAtAsc(PracticeSubmission.Status.SUBMITTED)
+                : practice.findBySalonIdAndStatusOrderByCreatedAtAsc(p.getSalonId(), PracticeSubmission.Status.SUBMITTED);
+        return list.stream().filter(s -> !Objects.equals(s.getStudentUserId(), p.getUserId()))
+                .map(this::practiceJson).toList();
+    }
+
+    @Transactional
+    public Map<String, Object> grade(Long submissionId, int grade, String feedback) {
+        UserPrincipal p = grader();
+        PracticeSubmission s = practice.findById(submissionId)
+                .orElseThrow(() -> new IllegalArgumentException("Practice not found"));
+        if (!sameSalon(p, s.getSalonId())) throw new AccessDeniedException("This practice belongs to another salon");
+        if (Objects.equals(s.getStudentUserId(), p.getUserId())) throw new AccessDeniedException("You can't grade your own practice");
+        if (grade < 1 || grade > 5) throw new IllegalArgumentException("Grade must be 1 to 5");
+        if (feedback == null || feedback.isBlank()) throw new IllegalArgumentException("Please write feedback for the student");
+        s.setGrade(grade);
+        s.setFeedback(feedback.trim().length() > 1000 ? feedback.trim().substring(0, 1000) : feedback.trim());
+        s.setStatus(PracticeSubmission.Status.GRADED);
+        s.setGradedByUserId(p.getUserId());
+        s.setGradedByName(p.getFullName());
+        s.setGradedAt(LocalDateTime.now());
+        return practiceJson(practice.save(s));
+    }
+
+    // ------------------------------------------------------------------ JSON shapes
+
+    private Map<String, Object> videoJson(VideoAsset v) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", v.getId());
+        m.put("kind", v.getKind());
+        m.put("sizeBytes", v.getSizeBytes());
+        m.put("durationSeconds", v.getDurationSeconds());
+        m.put("streamPath", "/academy/videos/" + v.getId() + "/stream");
+        return m;
+    }
+
+    private Map<String, Object> lessonJson(Lesson l) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", l.getId());
+        m.put("title", l.getTitle());
+        m.put("description", l.getDescription());
+        m.put("salonId", l.getSalonId());
+        m.put("createdByName", l.getCreatedByName());
+        m.put("createdAt", l.getCreatedAt());
+        m.put("assignedCount", assignments.countByLessonId(l.getId()));
+        videos.findById(l.getVideoId()).ifPresent(v -> m.put("video", videoJson(v)));
+        return m;
+    }
+
+    private Map<String, Object> assignmentJson(LessonAssignment a) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", a.getId());
+        m.put("lessonId", a.getLessonId());
+        m.put("assignedByName", a.getAssignedByName());
+        m.put("dueDate", a.getDueDate());
+        m.put("requirePractice", a.getRequirePractice());
+        m.put("watchedSeconds", a.getWatchedSeconds());
+        m.put("completed", a.getCompletedAt() != null);
+        m.put("completedAt", a.getCompletedAt());
+        m.put("assignedAt", a.getCreatedAt());
+        return m;
+    }
+
+    private Map<String, Object> practiceJson(PracticeSubmission s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", s.getId());
+        m.put("assignmentId", s.getAssignmentId());
+        m.put("studentName", s.getStudentName());
+        m.put("title", s.getTitle());
+        m.put("status", s.getStatus());
+        m.put("grade", s.getGrade());
+        m.put("feedback", s.getFeedback());
+        m.put("gradedByName", s.getGradedByName());
+        m.put("gradedAt", s.getGradedAt());
+        m.put("submittedAt", s.getCreatedAt());
+        videos.findById(s.getVideoId()).ifPresent(v -> m.put("video", videoJson(v)));
+        return m;
+    }
+}
