@@ -1,5 +1,6 @@
 package com.vela.security;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -22,6 +23,7 @@ import java.util.stream.Collectors;
  * issuer and audience (our OAuth client IDs). Only after this do we trust the
  * email and Google user id it contains.
  */
+@Slf4j
 @Component
 public class GoogleIdTokenVerifier {
 
@@ -43,8 +45,12 @@ public class GoogleIdTokenVerifier {
             List<String> aud = jwt.getAudience();
             return aud != null && aud.stream().anyMatch(audiences::contains)
                     ? OAuth2TokenValidatorResult.success()
-                    : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Token is not for this app", null));
+                    : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                        "Token is for client " + aud + " but this server accepts " + audiences
+                                + " (update google.oauth.client-ids and restart)", null));
         };
+        // Shown at startup so a restart visibly confirms which client IDs are accepted.
+        log.info("Google sign-in accepts client IDs: {}", audiences);
 
         this.decoder = NimbusJwtDecoder.withJwkSetUri("https://www.googleapis.com/oauth2/v3/certs").build();
         this.decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
@@ -62,6 +68,9 @@ public class GoogleIdTokenVerifier {
         try {
             jwt = decoder.decode(idToken.trim());
         } catch (JwtException e) {
+            // The reason (wrong client, expired, key server unreachable...) goes to the server log only;
+            // the token itself is never logged.
+            log.warn("Google ID token rejected: {}", e.getMessage());
             throw new BadCredentialsException("Google sign-in could not be verified. Please try again.");
         }
         Object verified = jwt.getClaims().get("email_verified");
