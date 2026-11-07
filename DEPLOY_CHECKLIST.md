@@ -9,10 +9,9 @@ Work top to bottom. Steps marked **⚠** are the ones that break things if skipp
 
 ## 0. Before you start (one-time decisions)
 
-- [ ] **⚠ Android application ID.** It is still `com.example.vela`. Google Play rejects `com.example.*`,
-      and the ID can never change after the first upload. Pick the real one now (the backend's store
-      link already assumes `com.velamuse.app`) and set it in `vela/android/app/build.gradle.kts`
-      (`namespace` + `applicationId`) and the iOS bundle ID in Xcode.
+- [x] **Application ID = `com.velamuse.app`** (Android `namespace` + `applicationId`, iOS / macOS bundle ID,
+      Linux app ID). It can never change after the first store upload. Use this exact ID for the
+      Google Sign-In clients, the Maps key restriction and the Play / App Store listings.
 - [ ] Decide the release version, e.g. `1.1.0+2` (`version:` in `vela/pubspec.yaml`).
 
 ## 1. Accounts and keys (Google Cloud, before building)
