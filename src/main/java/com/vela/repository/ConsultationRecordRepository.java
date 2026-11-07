@@ -1,0 +1,17 @@
+package com.vela.repository;
+
+import com.vela.entity.ConsultationRecord;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.List;
+
+public interface ConsultationRecordRepository extends JpaRepository<ConsultationRecord, String> {
+
+    List<ConsultationRecord> findAllByOrderByCreatedAtDesc();
+
+    List<ConsultationRecord> findBySalonIdOrderByCreatedAtDesc(Long salonId);
+
+    List<ConsultationRecord> findBySalonIdIsNullOrderByCreatedAtDesc();
+
+    List<ConsultationRecord> findByClientEmailIgnoreCaseOrderByCreatedAtDesc(String clientEmail);
+}

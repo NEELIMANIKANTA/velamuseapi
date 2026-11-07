@@ -1,0 +1,54 @@
+package com.vela.entity;
+
+import jakarta.persistence.*;
+import lombok.*;
+
+import java.time.LocalDateTime;
+
+@Entity
+@Table(name = "salons")
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+@Builder
+public class Salon {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "salon_id")
+    private Long salonId;
+
+    @Column(nullable = false, length = 150)
+    private String name;
+
+    @Column(name = "salon_type", length = 30)
+    @Builder.Default
+    private String salonType = "SALON"; // SALON, ACADEMY, HYBRID
+
+    @Column(length = 255)
+    private String address;
+
+    @Column(length = 30)
+    private String phone;
+
+    @Column(name = "latitude")
+    private Double latitude;
+
+    @Column(name = "longitude")
+    private Double longitude;
+
+    @Column(name = "is_active")
+    @Builder.Default
+    private boolean active = true;
+
+    @Column(name = "created_at", updatable = false)
+    private LocalDateTime createdAt;
+
+    @PrePersist
+    protected void onCreate() {
+        if (this.createdAt == null) {
+            this.createdAt = LocalDateTime.now();
+        }
+    }
+}

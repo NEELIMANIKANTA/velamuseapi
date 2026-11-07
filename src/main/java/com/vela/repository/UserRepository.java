@@ -1,0 +1,60 @@
+package com.vela.repository;
+
+import com.vela.entity.Role;
+import com.vela.entity.User;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+import java.util.Optional;
+
+@Repository
+public interface UserRepository extends JpaRepository<User, Long> {
+
+    Optional<User> findByEmail(String email);
+
+    boolean existsByEmail(String email);
+
+    boolean existsByPhone(String phone);
+
+    @Query("SELECT COUNT(u) > 0 FROM User u WHERE u.phone IS NOT NULL AND (u.phone = :e164 OR u.phone = :tenDigits OR u.phone = :raw)")
+    boolean existsByPhoneVariations(@Param("e164") String e164, @Param("tenDigits") String tenDigits, @Param("raw") String raw);
+
+    Optional<User> findByAuthProviderAndProviderId(String authProvider, String providerId);
+
+    @Query("SELECT u FROM User u JOIN u.roles r WHERE r = :role")
+    List<User> findByRole(@Param("role") Role role);
+
+    @Query(value = "SELECT DISTINCT u FROM User u JOIN u.roles r WHERE r = :role",
+           countQuery = "SELECT COUNT(DISTINCT u) FROM User u JOIN u.roles r WHERE r = :role")
+    Page<User> findByRole(@Param("role") Role role, Pageable pageable);
+
+    @Query(value = "SELECT u FROM User u WHERE LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) OR u.phone LIKE CONCAT('%', :search, '%')")
+    Page<User> findBySearch(@Param("search") String search, Pageable pageable);
+
+    @Query(value = "SELECT DISTINCT u FROM User u JOIN u.roles r WHERE r = :role AND (LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) OR u.phone LIKE CONCAT('%', :search, '%'))",
+           countQuery = "SELECT COUNT(DISTINCT u) FROM User u JOIN u.roles r WHERE r = :role AND (LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) OR u.phone LIKE CONCAT('%', :search, '%'))")
+    Page<User> findByRoleAndSearch(@Param("role") Role role, @Param("search") String search, Pageable pageable);
+
+    @Query("SELECT u FROM User u JOIN u.roles r WHERE u.salon.salonId = :salonId AND r = :role")
+    List<User> findBySalonIdAndRole(@Param("salonId") Long salonId, @Param("role") Role role);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE User u SET u.active = true WHERE u.active IS NULL")
+    void backfillActiveStatus();
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE User u SET u.verified = true WHERE u.verified IS NULL")
+    void backfillVerifiedStatus();
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE User u SET u.countryCode = '+1' WHERE u.countryCode IS NULL")
+    void backfillCountryCode();
+}

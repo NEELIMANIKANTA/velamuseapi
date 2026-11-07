@@ -1,0 +1,24 @@
+package com.vela.model.request;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Consultation evaluation: the prompt built by the app plus up to 3 base64 JPEG photos. */
+@Getter
+@Setter
+@NoArgsConstructor
+public class AiEvaluateRequest {
+
+    @NotBlank
+    @Size(max = 30000)
+    private String prompt;
+
+    @Size(max = 3)
+    private List<String> images = new ArrayList<>();
+}
