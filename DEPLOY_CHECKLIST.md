@@ -21,12 +21,18 @@ Work top to bottom. Steps marked **⚠** are the ones that break things if skipp
 - [ ] **Restrict the Maps API key** (Cloud Console → Credentials): Android apps (package name + release
       SHA-1) and iOS bundle ID; APIs: only Geocoding / Static Maps / Places that the app uses.
       The old key was in source code, so creating a new restricted key is better than restricting the old one.
-- [ ] **⚠ Google Sign-In clients** in the same Cloud project as the Web client
-      `105192019909-p0tg27baj2binqiecbgcr8ec1fgl9b4l.apps.googleusercontent.com`:
-  - **Keep the existing Web client** (it stays in `app_config.dart` and on the backend). Only add new
-    **Android** / **iOS** clients; their IDs are not put in code, Google matches by package + SHA-1.
-  - [ ] **⚠ Android OAuth client** for package `com.velamuse.app` (Google sign-in fails with error 10 until it
-        exists). Add these SHA-1 fingerprints to it (one client can hold several):
+- [ ] **⚠ Google Sign-In clients**, all in ONE Cloud project: **"VELA MUSE Web" (project 204511732564)**.
+      Its Web client `204511732564-reicdtgq21uvv5jp6i66hv806ajq8iou.apps.googleusercontent.com` is in
+      `app_config.dart` (`googleClientId`) and in the backend's `google.oauth.client-ids`.
+  - [x] Consent screen (Google Auth Platform → Branding / Audience) and Web client created.
+  - [ ] Audience → **Test users**: add the Google accounts used for testing (app starts in Testing mode);
+        **Publish app** before launch (only name/email/profile are requested, so no Google review).
+  - Android / iOS client IDs are never put in code; Google matches them by package + SHA-1 / bundle ID.
+    The client **secret** is not used anywhere: never put it in the app or backend.
+  - [ ] **⚠ Android OAuth client in project 204511732564** for package `com.velamuse.app` (Google sign-in
+        fails with error 10 until it exists in the SAME project as the Web client). The one created in
+        project 162499737534 does not count; delete it first if Google says the package/SHA-1 is already in use.
+        Add these SHA-1 fingerprints to it:
     - [ ] debug key (for `flutter run` on the dev PC): `B4:6B:ED:0E:5F:AA:4A:C3:AB:BD:30:06:2E:EB:86:F9:CD:02:9A:CC`
     - [ ] release / upload key (after creating it in step 6): `keytool -list -v -keystore <upload.jks>`
     - [ ] Play App Signing key (Play Console → App integrity, after the first upload)
