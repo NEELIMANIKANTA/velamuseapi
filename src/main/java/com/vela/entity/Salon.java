@@ -26,6 +26,11 @@ public class Salon {
     @Builder.Default
     private String salonType = "SALON"; // SALON, ACADEMY, HYBRID
 
+    /** IANA time zone of the salon, e.g. America/New_York. Used to decide what "today" means for the salon. */
+    @Column(name = "time_zone", length = 40)
+    @Builder.Default
+    private String timeZone = com.vela.config.UsTimeZones.DEFAULT;
+
     @Column(length = 255)
     private String address;
 

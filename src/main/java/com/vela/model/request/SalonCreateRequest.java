@@ -22,6 +22,8 @@ public class SalonCreateRequest {
     private String phone;
     private Double latitude;
     private Double longitude;
+    /** IANA time zone, e.g. America/Chicago. Defaults to America/New_York. */
+    private String timeZone;
 
     @Builder.Default
     private Boolean active = true;

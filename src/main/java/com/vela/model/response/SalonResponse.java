@@ -19,6 +19,7 @@ public class SalonResponse {
     private String phone;
     private Double latitude;
     private Double longitude;
+    private String timeZone;
     private boolean active;
     private LocalDateTime createdAt;
     private long memberCount;
@@ -33,6 +34,7 @@ public class SalonResponse {
                 .phone(salon.getPhone())
                 .latitude(salon.getLatitude())
                 .longitude(salon.getLongitude())
+                .timeZone(com.vela.config.UsTimeZones.orDefault(salon.getTimeZone()))
                 .active(salon.isActive())
                 .createdAt(salon.getCreatedAt())
                 .memberCount(0)
@@ -49,6 +51,7 @@ public class SalonResponse {
                 .phone(salon.getPhone())
                 .latitude(salon.getLatitude())
                 .longitude(salon.getLongitude())
+                .timeZone(com.vela.config.UsTimeZones.orDefault(salon.getTimeZone()))
                 .active(salon.isActive())
                 .createdAt(salon.getCreatedAt())
                 .memberCount(memberCount)

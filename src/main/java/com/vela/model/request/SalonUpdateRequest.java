@@ -20,5 +20,7 @@ public class SalonUpdateRequest {
     private String phone;
     private Double latitude;
     private Double longitude;
+    /** IANA time zone, e.g. America/Chicago. Defaults to America/New_York. */
+    private String timeZone;
     private Boolean active;
 }

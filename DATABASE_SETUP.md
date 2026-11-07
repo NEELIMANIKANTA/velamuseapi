@@ -40,7 +40,7 @@ SHOW VARIABLES LIKE 'have_ssl';   -- should be YES
 If it says YES, switch the URL in `secrets.properties`:
 
 ```properties
-DB_URL=jdbc:mysql://160.250.204.215:3306/vela_muse?sslMode=REQUIRED&serverTimezone=Asia/Kolkata
+DB_URL=jdbc:mysql://160.250.204.215:3306/vela_muse?sslMode=REQUIRED&serverTimezone=UTC
 ```
 
 `allowPublicKeyRetrieval=true` is no longer needed once SSL is on. Optionally force SSL for the app user:
@@ -53,3 +53,23 @@ ALTER USER 'vela_app'@'%' REQUIRE SSL;
 
 Allow 3306 only from the app server's IP (cloud firewall / security group, or `ufw allow from <app-ip> to any port 3306`).
 Then change the root password, because the old one was stored in plain text.
+
+## 4. One-time: convert existing timestamps from India time to UTC
+
+Before this change the server stored timestamps as India time (IST, UTC+5:30). It now stores UTC.
+Rows written before the switch are 5 h 30 min ahead. Run this **once**, right after deploying the
+UTC version and before much new data arrives (take a backup first):
+
+```sql
+UPDATE audit_logs           SET created_at    = created_at    - INTERVAL 330 MINUTE;
+UPDATE users                SET created_at    = created_at    - INTERVAL 330 MINUTE;
+UPDATE salons               SET created_at    = created_at    - INTERVAL 330 MINUTE;
+UPDATE stored_files         SET created_at    = created_at    - INTERVAL 330 MINUTE;
+UPDATE app_version_configs  SET updated_at    = updated_at    - INTERVAL 330 MINUTE;
+UPDATE user_devices         SET created_at    = created_at    - INTERVAL 330 MINUTE,
+                                updated_at    = updated_at    - INTERVAL 330 MINUTE,
+                                last_login_at = last_login_at - INTERVAL 330 MINUTE;
+```
+
+Limit each statement with `WHERE <column> < '<deploy time in UTC>'` if new rows were already written.
+The consultation, chair and AI tables are new and already UTC.

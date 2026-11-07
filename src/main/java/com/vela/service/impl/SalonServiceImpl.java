@@ -78,6 +78,7 @@ public class SalonServiceImpl implements SalonService {
                 .phone(request.getPhone() != null ? request.getPhone().trim() : null)
                 .latitude(request.getLatitude())
                 .longitude(request.getLongitude())
+                .timeZone(com.vela.config.UsTimeZones.validate(request.getTimeZone()))
                 .active(request.getActive() != null ? request.getActive() : true)
                 .build();
 
@@ -113,6 +114,9 @@ public class SalonServiceImpl implements SalonService {
         }
         if (request.getActive() != null) {
             salon.setActive(request.getActive());
+        }
+        if (request.getTimeZone() != null && !request.getTimeZone().isBlank()) {
+            salon.setTimeZone(com.vela.config.UsTimeZones.validate(request.getTimeZone()));
         }
 
         Salon updated = salonRepository.save(salon);

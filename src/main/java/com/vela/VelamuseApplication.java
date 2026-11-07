@@ -13,9 +13,17 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 
 import java.time.LocalDateTime;
+import java.util.TimeZone;
 
 @SpringBootApplication
 public class VelamuseApplication {
+
+	/** All timestamps are stored and sent in UTC; the app shows them in the viewer's US time zone. */
+	public static final String STORAGE_TIME_ZONE = "UTC";
+
+	static {
+		TimeZone.setDefault(TimeZone.getTimeZone(STORAGE_TIME_ZONE));
+	}
 
 	public static void main(String[] args) {
 		SpringApplication.run(VelamuseApplication.class, args);
