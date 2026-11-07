@@ -49,6 +49,12 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true)
     public UserPageResponse getUsers(int page, int size, String search, String roleStr) {
+        return getUsers(page, size, search, roleStr, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserPageResponse getUsers(int page, int size, String search, String roleStr, Long salonScope) {
         if (page < 0) page = 0;
         if (size <= 0) size = 10;
         if (size > 100) size = 100;
@@ -71,7 +77,9 @@ public class UserServiceImpl implements UserService {
         String cleanSearch = (search != null && !search.isBlank()) ? search.trim() : null;
 
         Page<User> userPage;
-        if (targetRole != null && cleanSearch != null) {
+        if (salonScope != null) {
+            userPage = userRepository.findInSalon(salonScope, targetRole, cleanSearch, pageable);
+        } else if (targetRole != null && cleanSearch != null) {
             userPage = userRepository.findByRoleAndSearch(targetRole, cleanSearch, pageable);
         } else if (targetRole != null) {
             userPage = userRepository.findByRole(targetRole, pageable);

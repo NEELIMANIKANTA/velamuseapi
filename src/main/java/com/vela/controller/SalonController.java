@@ -27,7 +27,7 @@ public interface SalonController {
     ResponseEntity<ApiResponse<SalonResponse>> getSalonById(@PathVariable("salonId") Long salonId);
 
     @PostMapping
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER') or hasRole('ADMIN') or hasRole('MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     ResponseEntity<ApiResponse<SalonResponse>> createSalon(@Valid @RequestBody SalonCreateRequest request);
 
     @PutMapping("/{salonId}")
@@ -38,7 +38,7 @@ public interface SalonController {
     );
 
     @PatchMapping("/{salonId}/toggle-status")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER') or hasRole('ADMIN') or hasRole('MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
     ResponseEntity<ApiResponse<SalonResponse>> toggleStatus(@PathVariable("salonId") Long salonId);
 
     @DeleteMapping("/{salonId}")

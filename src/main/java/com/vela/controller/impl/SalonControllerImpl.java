@@ -24,6 +24,7 @@ public class SalonControllerImpl implements SalonController {
 
     private final SalonService salonService;
     private final AuditLogService auditLogService;
+    private final com.vela.security.AccessRules accessRules;
 
     @Override
     public ResponseEntity<ApiResponse<List<SalonResponse>>> getSalons(String search, String type, Boolean active) {
@@ -64,6 +65,7 @@ public class SalonControllerImpl implements SalonController {
 
     @Override
     public ResponseEntity<ApiResponse<SalonResponse>> updateSalon(Long salonId, SalonUpdateRequest request) {
+        accessRules.requireSalonAccess(salonId); // managers: their own salon only
         SalonResponse updated = salonService.updateSalon(salonId, request);
         try {
             auditLogService.log(

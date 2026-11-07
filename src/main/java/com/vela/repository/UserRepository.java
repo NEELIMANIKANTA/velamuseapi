@@ -43,6 +43,18 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("SELECT u FROM User u JOIN u.roles r WHERE u.salon.salonId = :salonId AND r = :role")
     List<User> findBySalonIdAndRole(@Param("salonId") Long salonId, @Param("role") Role role);
 
+    /** Users of one salon, optionally filtered by role and/or search text (used for managers). */
+    @Query(value = "SELECT DISTINCT u FROM User u LEFT JOIN u.roles r WHERE u.salon.salonId = :salonId"
+            + " AND (:role IS NULL OR r = :role)"
+            + " AND (:search IS NULL OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%'))"
+            + " OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) OR u.phone LIKE CONCAT('%', :search, '%'))",
+           countQuery = "SELECT COUNT(DISTINCT u) FROM User u LEFT JOIN u.roles r WHERE u.salon.salonId = :salonId"
+            + " AND (:role IS NULL OR r = :role)"
+            + " AND (:search IS NULL OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%'))"
+            + " OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) OR u.phone LIKE CONCAT('%', :search, '%'))")
+    Page<User> findInSalon(@Param("salonId") Long salonId, @Param("role") Role role,
+                           @Param("search") String search, Pageable pageable);
+
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.transaction.annotation.Transactional
     @Query("UPDATE User u SET u.active = true WHERE u.active IS NULL")

@@ -12,6 +12,7 @@ import com.vela.model.response.ApiResponse;
 import com.vela.model.response.AuthResponse;
 import com.vela.model.response.UserDeviceListResponse;
 import com.vela.model.response.UserResponse;
+import com.vela.security.AccessRules;
 import com.vela.service.AuditLogService;
 import com.vela.service.AuthService;
 import com.vela.service.UserDeviceService;
@@ -31,6 +32,7 @@ public class AuthControllerImpl implements AuthController {
     private final AuthService authService;
     private final UserDeviceService userDeviceService;
     private final AuditLogService auditLogService;
+    private final AccessRules accessRules;
 
     @Override
     public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid LoginRequest request) {
@@ -160,6 +162,9 @@ public class AuthControllerImpl implements AuthController {
 
     @Override
     public ResponseEntity<ApiResponse<UserResponse>> assignRoles(Long userId, Set<Role> roles) {
+        // Managers: only users in their salon, only client / student / stylist. Admin: anything.
+        accessRules.requireCanManage(userId);
+        accessRules.requireAssignable(roles);
         UserResponse response = authService.assignRolesToUser(userId, roles);
         try {
             auditLogService.log(
@@ -205,6 +210,7 @@ public class AuthControllerImpl implements AuthController {
 
     @Override
     public ResponseEntity<ApiResponse<UserDeviceListResponse>> getUserDevices(Long userId) {
+        accessRules.requireCanView(userId);
         UserDeviceListResponse response = userDeviceService.getUserDevices(userId);
         return ResponseEntity.ok(ApiResponse.ok(response, "User devices retrieved successfully"));
     }
