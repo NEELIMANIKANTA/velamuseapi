@@ -1,0 +1,130 @@
+package com.vela.catalog;
+
+import com.vela.model.response.ApiResponse;
+import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+/** Service menu, bookings and reviews. Rules live in {@link CatalogService}. */
+@RestController
+@RequestMapping("/api/v1/catalog")
+@PreAuthorize("isAuthenticated()")
+@RequiredArgsConstructor
+public class CatalogController {
+
+    private final CatalogService catalog;
+
+    // ---- categories
+
+    public record CategoryRequest(String name, String description, String iconName, Boolean active) {}
+
+    @GetMapping("/categories")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> categories() {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.listCategories(), "Categories"));
+    }
+
+    @PostMapping("/categories")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> createCategory(@RequestBody CategoryRequest r) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(
+                catalog.saveCategory(null, r.name(), r.description(), r.iconName(), r.active()), "Category created"));
+    }
+
+    @PutMapping("/categories/{id}")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> updateCategory(@PathVariable("id") Long id, @RequestBody CategoryRequest r) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                catalog.saveCategory(id, r.name(), r.description(), r.iconName(), r.active()), "Category updated"));
+    }
+
+    @DeleteMapping("/categories/{id}")
+    public ResponseEntity<ApiResponse<String>> deleteCategory(@PathVariable("id") Long id) {
+        catalog.deleteCategory(id);
+        return ResponseEntity.ok(ApiResponse.ok("deleted", "Category deleted"));
+    }
+
+    // ---- services
+
+    @GetMapping("/services")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> services(
+            @RequestParam(name = "salonId", required = false) Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.listServices(salonId), "Services"));
+    }
+
+    @PostMapping("/services")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> createService(@RequestBody CatalogService.ServiceInput in) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(catalog.saveService(null, in), "Service created"));
+    }
+
+    @PutMapping("/services/{id}")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> updateService(@PathVariable("id") Long id,
+                                                                          @RequestBody CatalogService.ServiceInput in) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.saveService(id, in), "Service updated"));
+    }
+
+    @DeleteMapping("/services/{id}")
+    public ResponseEntity<ApiResponse<String>> deleteService(@PathVariable("id") Long id) {
+        catalog.deleteService(id);
+        return ResponseEntity.ok(ApiResponse.ok("deleted", "Service deleted"));
+    }
+
+    @GetMapping("/services/{id}/availability")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> availability(
+            @PathVariable("id") Long id,
+            @RequestParam("date") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(name = "stylistId", required = false) Long stylistId,
+            @RequestParam(name = "salonId", required = false) Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.availability(id, date, stylistId, salonId), "Available times"));
+    }
+
+    @GetMapping("/services/{id}/reviews")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> reviews(@PathVariable("id") Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.reviewsFor(id), "Reviews"));
+    }
+
+    // ---- bookings
+
+    public record StatusRequest(Booking.Status status) {}
+
+    public record ReviewRequest(Integer rating, String text) {}
+
+    @PostMapping("/bookings")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> book(@RequestBody CatalogService.BookingInput in) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(catalog.book(in), "Booked"));
+    }
+
+    @GetMapping("/bookings/mine")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> mine() {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.myBookings(), "My bookings"));
+    }
+
+    @GetMapping("/bookings")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> salonBookings(
+            @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(name = "salonId", required = false) Long salonId,
+            @RequestParam(name = "mine", defaultValue = "false") boolean mine) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.salonBookings(from, to, salonId, mine), "Salon bookings"));
+    }
+
+    @PostMapping("/bookings/{id}/status")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> status(@PathVariable("id") String id, @RequestBody StatusRequest r) {
+        if (r.status() == null) throw new IllegalArgumentException("Status is required");
+        return ResponseEntity.ok(ApiResponse.ok(catalog.setStatus(id, r.status()), "Booking updated"));
+    }
+
+    @PostMapping("/bookings/{id}/review")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> review(@PathVariable("id") String id, @RequestBody ReviewRequest r) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(catalog.addReview(id, r.rating(), r.text()), "Thanks for your review"));
+    }
+
+    @PostMapping("/reviews/{id}/helpful")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> helpful(@PathVariable("id") Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.markHelpful(id), "Thanks"));
+    }
+}

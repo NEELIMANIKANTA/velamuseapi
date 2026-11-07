@@ -76,6 +76,11 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error("The file is larger than 100 MB. Please compress it and try again."));
     }
 
+    @ExceptionHandler(com.vela.catalog.CatalogService.BookingConflictException.class)
+    public ResponseEntity<ApiResponse<String>> handleBookingConflict(RuntimeException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(ex.getMessage()));
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<String>> handleAccessDenied(AccessDeniedException ex) {
         // Our own checks explain why (e.g. "license must be verified"); Spring's generic one says "Access Denied".
