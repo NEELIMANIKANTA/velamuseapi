@@ -1,5 +1,7 @@
 package com.vela.service;
 
+import com.vela.model.request.ConsultationAmendRequest;
+import com.vela.model.request.ConsultationSignRequest;
 import com.vela.security.UserPrincipal;
 
 import java.util.List;
@@ -12,6 +14,18 @@ import java.util.Map;
 public interface ConsultationService {
 
     Map<String, Object> saveConsultation(Map<String, Object> caseJson, UserPrincipal principal);
+
+    /** Client + professional e-sign the plan; afterwards the plan is locked. */
+    Map<String, Object> signConsultation(String id, ConsultationSignRequest request, UserPrincipal principal,
+                                         String ip, String device);
+
+    /** Signature record (who, when, consent, signature images, fingerprint). */
+    Map<String, Object> getSignature(String id, UserPrincipal principal);
+
+    /** Correction to a signed consultation, kept alongside the original. */
+    List<Map<String, Object>> addAmendment(String id, ConsultationAmendRequest request, UserPrincipal principal);
+
+    List<Map<String, Object>> listAmendments(String id, UserPrincipal principal);
 
     List<Map<String, Object>> listConsultations(Long salonId, String clientEmail, UserPrincipal principal);
 

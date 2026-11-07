@@ -60,6 +60,11 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error("You do not have permission to perform this action"));
     }
 
+    @ExceptionHandler(ConsultationLockedException.class)
+    public ResponseEntity<ApiResponse<String>> handleLocked(ConsultationLockedException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(ex.getMessage()));
+    }
+
     @ExceptionHandler(AiProviderException.class)
     public ResponseEntity<ApiResponse<String>> handleAiProvider(AiProviderException ex) {
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY)

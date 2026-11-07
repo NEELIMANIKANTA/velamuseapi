@@ -20,6 +20,30 @@ public interface ConsultationController {
             @RequestBody Map<String, Object> caseJson,
             @AuthenticationPrincipal UserPrincipal principal);
 
+    /** Client + professional e-sign; the agreed plan is locked afterwards. */
+    @PostMapping("/{id}/sign")
+    ResponseEntity<ApiResponse<Map<String, Object>>> signConsultation(
+            @PathVariable("id") String id,
+            @jakarta.validation.Valid @RequestBody com.vela.model.request.ConsultationSignRequest request,
+            @AuthenticationPrincipal UserPrincipal principal,
+            jakarta.servlet.http.HttpServletRequest http);
+
+    @GetMapping("/{id}/signature")
+    ResponseEntity<ApiResponse<Map<String, Object>>> getSignature(
+            @PathVariable("id") String id,
+            @AuthenticationPrincipal UserPrincipal principal);
+
+    @PostMapping("/{id}/amendments")
+    ResponseEntity<ApiResponse<List<Map<String, Object>>>> addAmendment(
+            @PathVariable("id") String id,
+            @jakarta.validation.Valid @RequestBody com.vela.model.request.ConsultationAmendRequest request,
+            @AuthenticationPrincipal UserPrincipal principal);
+
+    @GetMapping("/{id}/amendments")
+    ResponseEntity<ApiResponse<List<Map<String, Object>>>> listAmendments(
+            @PathVariable("id") String id,
+            @AuthenticationPrincipal UserPrincipal principal);
+
     @GetMapping
     ResponseEntity<ApiResponse<List<Map<String, Object>>>> listConsultations(
             @RequestParam(name = "salonId", required = false) Long salonId,

@@ -46,6 +46,54 @@ public class ConsultationRecord {
     @Column(name = "created_by_user_id")
     private Long createdByUserId;
 
+    // ---- Electronic signature (US ESIGN / UETA). Set once by /sign, never changed. ----
+
+    /** Server time (UTC) the agreement was signed. Non-null = locked. */
+    @Column(name = "signed_at")
+    private LocalDateTime signedAt;
+
+    /** The agreed plan exactly as signed (JSON). Later saves may not change these fields. */
+    @Lob
+    @Column(name = "signed_payload", columnDefinition = "LONGTEXT")
+    private String signedPayload;
+
+    /** SHA-256 over the signed plan + both signatures, to show the record was not altered. */
+    @Column(name = "content_hash", length = 64)
+    private String contentHash;
+
+    @Column(name = "signed_by_user_id")
+    private Long signedByUserId;
+
+    @Column(name = "signed_by_name", length = 150)
+    private String signedByName;
+
+    @Column(name = "client_signer_name", length = 150)
+    private String clientSignerName;
+
+    /** PNG, base64 */
+    @Lob
+    @Column(name = "client_signature", columnDefinition = "LONGTEXT")
+    private String clientSignature;
+
+    /** PNG, base64 */
+    @Lob
+    @Column(name = "stylist_signature", columnDefinition = "LONGTEXT")
+    private String stylistSignature;
+
+    /** Version of the consent wording the client agreed to. */
+    @Column(name = "consent_version", length = 40)
+    private String consentVersion;
+
+    /** Whether the client allowed their photos to be sent to the AI provider. */
+    @Column(name = "photo_consent")
+    private Boolean photoConsent;
+
+    @Column(name = "signed_ip", length = 64)
+    private String signedIp;
+
+    @Column(name = "signed_device", length = 150)
+    private String signedDevice;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

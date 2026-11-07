@@ -24,6 +24,33 @@ public class ConsultationControllerImpl implements ConsultationController {
     }
 
     @Override
+    public ResponseEntity<ApiResponse<Map<String, Object>>> signConsultation(
+            String id, com.vela.model.request.ConsultationSignRequest request, UserPrincipal principal,
+            jakarta.servlet.http.HttpServletRequest http) {
+        String forwarded = http.getHeader("X-Forwarded-For");
+        String ip = forwarded != null && !forwarded.isBlank() ? forwarded.split(",")[0].trim() : http.getRemoteAddr();
+        String device = http.getHeader("X-Device-Name");
+        return ResponseEntity.ok(ApiResponse.ok(
+                service.signConsultation(id, request, principal, ip, device), "Consultation signed and locked"));
+    }
+
+    @Override
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getSignature(String id, UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(service.getSignature(id, principal), "Signature record"));
+    }
+
+    @Override
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> addAmendment(
+            String id, com.vela.model.request.ConsultationAmendRequest request, UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(service.addAmendment(id, request, principal), "Amendment added"));
+    }
+
+    @Override
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> listAmendments(String id, UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(service.listAmendments(id, principal), "Amendments"));
+    }
+
+    @Override
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> listConsultations(Long salonId, String clientEmail,
                                                                                     UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.ok(service.listConsultations(salonId, clientEmail, principal),

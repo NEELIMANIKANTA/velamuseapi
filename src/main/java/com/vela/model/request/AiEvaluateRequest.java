@@ -21,4 +21,10 @@ public class AiEvaluateRequest {
 
     @Size(max = 3)
     private List<String> images = new ArrayList<>();
+
+    /**
+     * The client agreed to their photos being sent to the AI provider. Without it, photos
+     * are dropped on the server (safe default, also for older app versions).
+     */
+    private boolean photoConsent;
 }

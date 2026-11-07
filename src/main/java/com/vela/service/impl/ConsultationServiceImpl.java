@@ -1,7 +1,12 @@
 package com.vela.service.impl;
 
 import com.vela.entity.ChairStationRecord;
+import com.vela.entity.ConsultationAmendment;
 import com.vela.entity.ConsultationRecord;
+import com.vela.exception.ConsultationLockedException;
+import com.vela.model.request.ConsultationAmendRequest;
+import com.vela.model.request.ConsultationSignRequest;
+import com.vela.repository.ConsultationAmendmentRepository;
 import com.vela.entity.Role;
 import com.vela.entity.SalonChairSettings;
 import com.vela.repository.ChairStationRecordRepository;
@@ -16,6 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
 import java.util.*;
 
 /**
@@ -36,15 +45,18 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final ConsultationRecordRepository consultations;
     private final ChairStationRecordRepository chairs;
     private final SalonChairSettingsRepository chairSettings;
+    private final ConsultationAmendmentRepository amendments;
     private final JsonMapper json;
 
     public ConsultationServiceImpl(ConsultationRecordRepository consultations,
                                    ChairStationRecordRepository chairs,
                                    SalonChairSettingsRepository chairSettings,
+                                   ConsultationAmendmentRepository amendments,
                                    ObjectProvider<JsonMapper> jsonMapper) {
         this.consultations = consultations;
         this.chairs = chairs;
         this.chairSettings = chairSettings;
+        this.amendments = amendments;
         this.json = jsonMapper.getIfAvailable(() -> JsonMapper.builder().build());
     }
 
@@ -77,6 +89,9 @@ public class ConsultationServiceImpl implements ConsultationService {
         Optional<ConsultationRecord> existing = consultations.findById(id);
         if (existing.isPresent() && !isAdmin(p) && !canSee(existing.get(), p)) {
             throw new AccessDeniedException("This consultation belongs to another salon");
+        }
+        if (existing.isPresent() && existing.get().getSignedAt() != null) {
+            requireUnchangedAgreement(existing.get(), caseJson);
         }
 
         ConsultationRecord record = existing.orElseGet(() ->
@@ -115,7 +130,217 @@ public class ConsultationServiceImpl implements ConsultationService {
             rows = p.getSalonId() == null ? consultations.findBySalonIdIsNullOrderByCreatedAtDesc()
                     : consultations.findBySalonIdOrderByCreatedAtDesc(p.getSalonId());
         }
-        return rows.stream().map(r -> readJson(r.getPayload())).filter(Objects::nonNull).toList();
+        return rows.stream().map(this::toCaseJson).filter(Objects::nonNull).toList();
+    }
+
+    /** Case JSON as stored, plus the server's signing facts (read-only for the app). */
+    private Map<String, Object> toCaseJson(ConsultationRecord r) {
+        Map<String, Object> m = readJson(r.getPayload());
+        if (m == null) return null;
+        m = new LinkedHashMap<>(m);
+        m.put("locked", r.getSignedAt() != null);
+        if (r.getSignedAt() != null) {
+            m.put("signedAt", r.getSignedAt());
+            m.put("signedByName", r.getSignedByName());
+            m.put("clientSignerName", r.getClientSignerName());
+            m.put("contentHash", r.getContentHash());
+        }
+        return m;
+    }
+
+    // ------------------------------------------------------------------ e-signature & lock
+
+    /** Fields that may still change after signing (the service itself, not the agreement). */
+    private static final Set<String> AFTER_SIGNING_FIELDS = Set.of(
+            "status", "assignedChairNumber", "durationMinutes", "stylistConclusion",
+            // display date/time of the visit; the official signing time is signedAt on the record
+            "date", "time",
+            // server-provided, never part of the agreement
+            "locked", "signedAt", "signedByName", "clientSignerName", "contentHash");
+
+    private static final int MAX_SIGNATURE_BYTES = 512 * 1024;
+
+    private Map<String, Object> agreementOf(Map<String, Object> caseJson) {
+        Map<String, Object> copy = new TreeMap<>(caseJson);
+        copy.keySet().removeAll(AFTER_SIGNING_FIELDS);
+        return copy;
+    }
+
+    private void requireUnchangedAgreement(ConsultationRecord record, Map<String, Object> incoming) {
+        Map<String, Object> signed = readJson(record.getSignedPayload());
+        if (signed == null) return;
+        Map<String, Object> now = agreementOf(incoming);
+        Set<String> keys = new TreeSet<>(signed.keySet());
+        keys.addAll(now.keySet());
+        List<String> changed = keys.stream()
+                .filter(k -> !canonical(signed.get(k)).equals(canonical(now.get(k))))
+                .toList();
+        if (!changed.isEmpty()) {
+            throw new ConsultationLockedException("This consultation was signed on " + record.getSignedAt()
+                    + " UTC and is locked. Changed fields: " + String.join(", ", changed)
+                    + ". Add an amendment instead.");
+        }
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> signConsultation(String id, ConsultationSignRequest req, UserPrincipal p,
+                                                String ip, String device) {
+        requireUser(p);
+        if (!hasRole(p, Role.ROLE_STYLIST) && !hasRole(p, Role.ROLE_MANAGER)) {
+            throw new AccessDeniedException("Only a licensed stylist or the salon manager can sign as the professional");
+        }
+        if (!req.isPlanConsent() || !req.isEsignConsent()) {
+            throw new IllegalArgumentException("The client must agree to the service plan and to signing electronically");
+        }
+        Map<String, Object> caseJson = req.getConsultation();
+        if (!id.equals(str(caseJson.get("id")))) {
+            throw new IllegalArgumentException("Consultation id in the body does not match the URL");
+        }
+        validatePng(req.getClientSignature(), "Client signature");
+        validatePng(req.getStylistSignature(), "Stylist signature");
+
+        consultations.findById(id).ifPresent(r -> {
+            if (r.getSignedAt() != null) {
+                throw new ConsultationLockedException("This consultation was already signed on " + r.getSignedAt() + " UTC");
+            }
+        });
+
+        saveConsultation(caseJson, p); // same salon / client access rules as a normal save
+        ConsultationRecord record = consultations.findById(id).orElseThrow();
+
+        LocalDateTime signedAt = LocalDateTime.now();
+        Map<String, Object> agreement = agreementOf(caseJson);
+        String clientName = req.getClientSignerName().trim();
+        record.setSignedAt(signedAt);
+        record.setSignedPayload(json.writeValueAsString(agreement));
+        record.setSignedByUserId(p.getUserId());
+        record.setSignedByName(p.getFullName());
+        record.setClientSignerName(clientName);
+        record.setClientSignature(req.getClientSignature().trim());
+        record.setStylistSignature(req.getStylistSignature().trim());
+        record.setConsentVersion(req.getConsentVersion().trim());
+        record.setPhotoConsent(req.isPhotoConsent());
+        record.setSignedIp(truncate(ip, 64));
+        record.setSignedDevice(truncate(device, 150));
+        record.setContentHash(sha256(String.join("|",
+                canonical(agreement), clientName, record.getClientSignature(), record.getStylistSignature(),
+                record.getConsentVersion(), signedAt.toString())));
+        consultations.save(record);
+        return signatureSummary(record, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Object> getSignature(String id, UserPrincipal p) {
+        requireUser(p);
+        ConsultationRecord r = consultations.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Consultation not found: " + id));
+        if (!canSee(r, p)) throw new AccessDeniedException("You can't view this consultation");
+        if (r.getSignedAt() == null) throw new IllegalArgumentException("This consultation has not been signed yet");
+        Map<String, Object> m = signatureSummary(r, true);
+        if (isAdmin(p) || isStaff(p)) {
+            m.put("signedIp", r.getSignedIp());
+            m.put("signedDevice", r.getSignedDevice());
+        }
+        return m;
+    }
+
+    private Map<String, Object> signatureSummary(ConsultationRecord r, boolean withImages) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", r.getId());
+        m.put("signedAt", r.getSignedAt());
+        m.put("signedByName", r.getSignedByName());
+        m.put("clientSignerName", r.getClientSignerName());
+        m.put("consentVersion", r.getConsentVersion());
+        m.put("photoConsent", Boolean.TRUE.equals(r.getPhotoConsent()));
+        m.put("contentHash", r.getContentHash());
+        if (withImages) {
+            m.put("clientSignature", r.getClientSignature());
+            m.put("stylistSignature", r.getStylistSignature());
+        }
+        return m;
+    }
+
+    @Override
+    @Transactional
+    public List<Map<String, Object>> addAmendment(String id, ConsultationAmendRequest req, UserPrincipal p) {
+        requireUser(p);
+        ConsultationRecord r = consultations.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Consultation not found: " + id));
+        if (r.getSignedAt() == null) {
+            throw new IllegalArgumentException("This consultation is not signed yet; edit it directly");
+        }
+        boolean professional = hasRole(p, Role.ROLE_STYLIST) || hasRole(p, Role.ROLE_MANAGER);
+        if (!professional || !Objects.equals(r.getSalonId(), p.getSalonId())) {
+            throw new AccessDeniedException("Only a stylist or manager of this salon can amend a signed consultation");
+        }
+        amendments.save(ConsultationAmendment.builder()
+                .consultationId(id)
+                .authorUserId(p.getUserId())
+                .authorName(p.getFullName())
+                .authorRole(p.getActiveRole() != null ? p.getActiveRole().name() : null)
+                .reason(req.getReason().trim())
+                .changes(req.getChanges() != null ? json.writeValueAsString(req.getChanges()) : null)
+                .build());
+        return listAmendments(id, p);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listAmendments(String id, UserPrincipal p) {
+        requireUser(p);
+        ConsultationRecord r = consultations.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Consultation not found: " + id));
+        if (!canSee(r, p)) throw new AccessDeniedException("You can't view this consultation");
+        return amendments.findByConsultationIdOrderByCreatedAtAsc(id).stream().map(a -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", a.getId());
+            m.put("createdAt", a.getCreatedAt());
+            m.put("authorName", a.getAuthorName());
+            m.put("authorRole", a.getAuthorRole());
+            m.put("reason", a.getReason());
+            m.put("changes", a.getChanges() != null ? readJson(a.getChanges()) : null);
+            return m;
+        }).toList();
+    }
+
+    private static void validatePng(String base64, String label) {
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(base64.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(label + " is not valid base64");
+        }
+        boolean png = bytes.length > 8 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
+        if (!png) throw new IllegalArgumentException(label + " must be a PNG image");
+        if (bytes.length > MAX_SIGNATURE_BYTES) throw new IllegalArgumentException(label + " is too large");
+    }
+
+    /** JSON with map keys sorted at every level, so equal content always gives the same string. */
+    @SuppressWarnings("unchecked")
+    private String canonical(Object value) {
+        return json.writeValueAsString(sortKeys(value));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Object sortKeys(Object v) {
+        if (v instanceof Map<?, ?> m) {
+            Map<String, Object> sorted = new TreeMap<>();
+            m.forEach((k, val) -> sorted.put(String.valueOf(k), sortKeys(val)));
+            return sorted;
+        }
+        if (v instanceof List<?> l) return l.stream().map(ConsultationServiceImpl::sortKeys).toList();
+        return v;
+    }
+
+    private static String sha256(String s) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(d);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private boolean canSee(ConsultationRecord r, UserPrincipal p) {

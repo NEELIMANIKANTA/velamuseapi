@@ -159,7 +159,8 @@ public class AiServiceImpl implements AiService {
                     + " API key on the server. Ask an admin to add one.");
         }
 
-        List<String> images = Boolean.TRUE.equals(cfg.getMultimodalEnabled()) && req.getImages() != null
+        // Photos only leave our server when the admin enabled image analysis AND the client consented.
+        List<String> images = Boolean.TRUE.equals(cfg.getMultimodalEnabled()) && req.isPhotoConsent() && req.getImages() != null
                 ? req.getImages().stream().filter(AiServiceImpl::notBlank).limit(3).toList()
                 : List.of();
 
