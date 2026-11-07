@@ -37,6 +37,13 @@ public interface ConsultationService {
 
     Map<String, Object> decideSupervision(String id, boolean approve, String note, UserPrincipal principal);
 
+    /** Approve or send back; on approve the supervisor may also correct the results (edits). */
+    Map<String, Object> decideSupervision(String id, boolean approve, String note, Map<String, Object> edits,
+                                          UserPrincipal principal);
+
+    /** Students run the AI on their own saved draft, until they send it for approval. */
+    boolean studentMayRunAi(String consultationId, Long studentUserId);
+
     boolean isApprovedForStudent(String consultationId);
 
     List<Map<String, Object>> listConsultations(Long salonId, String clientEmail, UserPrincipal principal);

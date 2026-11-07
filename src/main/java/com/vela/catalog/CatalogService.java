@@ -34,9 +34,10 @@ import java.util.*;
 @RequiredArgsConstructor
 public class CatalogService {
 
-    static final LocalTime OPEN = LocalTime.of(9, 0);
-    static final LocalTime CLOSE = LocalTime.of(19, 0);
     static final int SLOT_MINUTES = 30;
+    /** Same default as the chair board when a manager hasn't set a chair count. */
+    static final int DEFAULT_CHAIRS = 6;
+    static final int MAX_CHAIRS = 32;
 
     private final ServiceCategoryRepository categories;
     private final ServiceOfferingRepository services;
@@ -45,6 +46,8 @@ public class CatalogService {
     private final SalonRepository salons;
     private final UserRepository users;
     private final AccessRules access;
+    private final SalonScheduleRepository schedules;
+    private final com.vela.repository.SalonChairSettingsRepository chairSettings;
 
     // ------------------------------------------------------------------ roles
 
@@ -229,6 +232,153 @@ public class CatalogService {
         throw new AccessDeniedException("Stylists can only change their own services");
     }
 
+    // ------------------------------------------------------------------ salons near the client
+
+    /**
+     * Active salons, nearest first when the client's location is given (miles, US).
+     * Each includes today's hours (salon time), whether it is open now, and its chair count.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> salons(Double lat, Double lng) {
+        access.current();
+        boolean located = lat != null && lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Salon s : salons.findByActive(true)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("salonId", s.getSalonId());
+            m.put("name", s.getName());
+            m.put("address", s.getAddress());
+            m.put("phone", s.getPhone());
+            m.put("latitude", s.getLatitude());
+            m.put("longitude", s.getLongitude());
+            Double miles = located && s.getLatitude() != null && s.getLongitude() != null
+                    ? Math.round(milesBetween(lat, lng, s.getLatitude(), s.getLongitude()) * 10.0) / 10.0
+                    : null;
+            m.put("distanceMiles", miles);
+            ZoneId zone = zoneOf(s.getSalonId());
+            LocalDateTime now = LocalDateTime.now(zone);
+            SalonSchedule.Hours today = hoursFor(s.getSalonId(), now.toLocalDate());
+            m.put("timeZone", zone.getId());
+            m.put("todayOpen", today != null ? today.open().toString() : null);
+            m.put("todayClose", today != null ? today.close().toString() : null);
+            m.put("openNow", today != null && !now.toLocalTime().isBefore(today.open()) && now.toLocalTime().isBefore(today.close()));
+            m.put("chairs", chairsAt(s.getSalonId()));
+            out.add(m);
+        }
+        out.sort(Comparator
+                .comparing((Map<String, Object> m) -> (Double) m.get("distanceMiles"), Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(m -> String.valueOf(m.get("name"))));
+        return out;
+    }
+
+    /** Great-circle distance in miles. */
+    static double milesBetween(double lat1, double lon1, double lat2, double lon2) {
+        double r = 3958.8;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * r * Math.asin(Math.min(1, Math.sqrt(a)));
+    }
+
+    // ------------------------------------------------------------------ salon schedule (manager)
+
+    /** Weekly hours, chairs and the student daily limit. Everyone signed in can read them. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> schedule(Long salonId) {
+        UserPrincipal p = access.current();
+        Long id = salonId != null ? salonId : p.getSalonId();
+        if (id == null) throw new IllegalArgumentException("Pick a salon");
+        Salon salon = salons.findById(id).orElseThrow(() -> new IllegalArgumentException("Salon not found"));
+        SalonSchedule sch = schedules.findById(id).orElse(null);
+        Map<java.time.DayOfWeek, SalonSchedule.Hours> week = SalonSchedule.parse(sch != null ? sch.getWeeklyHours() : null);
+        List<Map<String, Object>> days = new ArrayList<>();
+        for (java.time.DayOfWeek d : java.time.DayOfWeek.values()) {
+            SalonSchedule.Hours h = week.get(d);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("day", d.name().substring(0, 3));
+            m.put("closed", h == null);
+            m.put("open", h != null ? h.open().toString() : null);
+            m.put("close", h != null ? h.close().toString() : null);
+            days.add(m);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("salonId", id);
+        out.put("salonName", salon.getName());
+        out.put("timeZone", zoneOf(id).getId());
+        out.put("hours", days);
+        out.put("chairs", chairsAt(id));
+        out.put("studentDailyLimit", studentDailyLimit(id));
+        out.put("updatedByName", sch != null ? sch.getUpdatedByName() : null);
+        out.put("updatedAt", sch != null ? sch.getUpdatedAt() : null);
+        return out;
+    }
+
+    public int studentDailyLimit(Long salonId) {
+        if (salonId == null) return SalonSchedule.DEFAULT_STUDENT_DAILY_LIMIT;
+        return schedules.findById(salonId).map(SalonSchedule::getStudentDailyLimit)
+                .orElse(SalonSchedule.DEFAULT_STUDENT_DAILY_LIMIT);
+    }
+
+    public record ScheduleInput(List<Map<String, Object>> hours, Integer chairs, Integer studentDailyLimit) {}
+
+    /** Manager of that salon, or an admin, sets hours / chairs / student limit. */
+    @Transactional
+    public Map<String, Object> saveSchedule(Long salonId, ScheduleInput in) {
+        UserPrincipal p = access.current();
+        Long id = salonId != null ? salonId : p.getSalonId();
+        if (id == null) throw new IllegalArgumentException("Pick a salon");
+        if (!isAdmin(p) && !(isManager(p) && Objects.equals(id, p.getSalonId()))) {
+            throw new AccessDeniedException("Only this salon's manager or an admin can change its hours");
+        }
+        salons.findById(id).orElseThrow(() -> new IllegalArgumentException("Salon not found"));
+        SalonSchedule sch = schedules.findById(id).orElseGet(() -> SalonSchedule.builder().salonId(id).build());
+
+        if (in.hours() != null) {
+            Map<java.time.DayOfWeek, SalonSchedule.Hours> week = SalonSchedule.parse(sch.getWeeklyHours());
+            for (Map<String, Object> d : in.hours()) {
+                java.time.DayOfWeek day = SalonSchedule.dayOf(String.valueOf(d.get("day")));
+                if (day == null) throw new IllegalArgumentException("Unknown day: " + d.get("day"));
+                if (Boolean.TRUE.equals(d.get("closed"))) {
+                    week.put(day, null);
+                    continue;
+                }
+                LocalTime open;
+                LocalTime close;
+                try {
+                    open = LocalTime.parse(String.valueOf(d.get("open")));
+                    close = LocalTime.parse(String.valueOf(d.get("close")));
+                } catch (DateTimeException e) {
+                    throw new IllegalArgumentException("Hours must look like 09:00 and 19:00");
+                }
+                if (!close.isAfter(open.plusMinutes(SLOT_MINUTES - 1))) {
+                    throw new IllegalArgumentException(day.name().charAt(0) + day.name().substring(1, 3).toLowerCase()
+                            + ": closing time must be after opening time");
+                }
+                if (open.getMinute() % SLOT_MINUTES != 0 || close.getMinute() % SLOT_MINUTES != 0) {
+                    throw new IllegalArgumentException("Use times on the hour or half hour");
+                }
+                week.put(day, new SalonSchedule.Hours(open, close));
+            }
+            sch.setWeeklyHours(SalonSchedule.format(week));
+        }
+        if (in.studentDailyLimit() != null) {
+            if (in.studentDailyLimit() < 0 || in.studentDailyLimit() > 20) {
+                throw new IllegalArgumentException("Student limit must be between 0 and 20 consultations a day");
+            }
+            sch.setStudentDailyLimit(in.studentDailyLimit());
+        }
+        if (in.chairs() != null) {
+            if (in.chairs() < 1 || in.chairs() > MAX_CHAIRS) {
+                throw new IllegalArgumentException("Chairs must be between 1 and " + MAX_CHAIRS);
+            }
+            chairSettings.save(com.vela.entity.SalonChairSettings.builder().salonId(id).chairCount(in.chairs()).build());
+        }
+        sch.setUpdatedByName(p.getFullName());
+        schedules.save(sch);
+        return schedule(id);
+    }
+
     // ------------------------------------------------------------------ stylist directory
 
     /** Who a client can book at a salon: active stylists (and managers who take chairs). Name and photo only. */
@@ -265,25 +415,74 @@ public class CatalogService {
         LocalDateTime now = LocalDateTime.now(zone);
         Long stylist = s.getStylistId() != null ? s.getStylistId() : stylistId;
         List<Booking> taken = stylist != null ? bookings.findByStylistIdAndBookingDate(stylist, date) : List.of();
+        List<Booking> salonDay = salon != null ? active(bookings.findBySalonIdAndBookingDate(salon, date)) : List.of();
+        int chairs = chairsAt(salon);
+        SalonSchedule.Hours hours = hoursFor(salon, date);
 
         List<Map<String, Object>> slots = new ArrayList<>();
-        for (LocalTime t = OPEN; !t.plusMinutes(s.getDurationMinutes()).isAfter(CLOSE); t = t.plusMinutes(SLOT_MINUTES)) {
-            LocalTime start = t;
-            LocalTime end = t.plusMinutes(s.getDurationMinutes());
-            boolean past = LocalDateTime.of(date, start).isBefore(now);
-            boolean clash = taken.stream().filter(b -> b.getStatus() != Booking.Status.CANCELLED)
-                    .anyMatch(b -> overlaps(start, end, b.getStartTime(), b.getStartTime().plusMinutes(b.getDurationMinutes())));
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("time", start.toString());
-            m.put("available", !past && !clash);
-            slots.add(m);
+        if (hours != null) {
+            for (LocalTime t = hours.open(); !t.plusMinutes(s.getDurationMinutes()).isAfter(hours.close()); t = t.plusMinutes(SLOT_MINUTES)) {
+                LocalTime start = t;
+                LocalTime end = t.plusMinutes(s.getDurationMinutes());
+                boolean past = LocalDateTime.of(date, start).isBefore(now);
+                boolean clash = taken.stream().filter(b -> b.getStatus() != Booking.Status.CANCELLED)
+                        .anyMatch(b -> overlaps(start, end, b.getStartTime(), b.getStartTime().plusMinutes(b.getDurationMinutes())));
+                int used = chairsInUse(salonDay, start, end);
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("time", start.toString());
+                m.put("available", !past && !clash && used < chairs);
+                m.put("chairsFree", Math.max(0, chairs - used));
+                slots.add(m);
+            }
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("date", date.toString());
         out.put("timeZone", zone.getId());
         out.put("durationMinutes", s.getDurationMinutes());
+        out.put("open", hours != null ? hours.open().toString() : null);
+        out.put("close", hours != null ? hours.close().toString() : null);
+        out.put("closed", hours == null);
+        out.put("chairs", chairs);
         out.put("slots", slots);
         return out;
+    }
+
+    /** Opening hours on that date (salon's own weekly hours), or null when closed. */
+    SalonSchedule.Hours hoursFor(Long salonId, LocalDate date) {
+        String weekly = salonId == null ? null : schedules.findById(salonId).map(SalonSchedule::getWeeklyHours).orElse(null);
+        return SalonSchedule.parse(weekly).get(date.getDayOfWeek());
+    }
+
+    /** Chairs the salon can book at the same time (set by the manager). */
+    int chairsAt(Long salonId) {
+        if (salonId == null) return DEFAULT_CHAIRS;
+        return chairSettings.findById(salonId).map(c -> c.getChairCount() == null ? DEFAULT_CHAIRS : c.getChairCount())
+                .orElse(DEFAULT_CHAIRS);
+    }
+
+    private static List<Booking> active(List<Booking> list) {
+        return list.stream().filter(b -> b.getStatus() != Booking.Status.CANCELLED).toList();
+    }
+
+    /** Most visits running at the same moment between start and end (each one holds a chair). */
+    private static int chairsInUse(List<Booking> day, LocalTime start, LocalTime end) {
+        List<Booking> overlapping = day.stream()
+                .filter(b -> overlaps(start, end, b.getStartTime(), b.getStartTime().plusMinutes(b.getDurationMinutes())))
+                .toList();
+        int peak = 0;
+        // Peak occupancy can only change at a booking's start (or at our own start).
+        List<LocalTime> points = new ArrayList<>();
+        points.add(start);
+        overlapping.forEach(b -> {
+            if (b.getStartTime().isAfter(start)) points.add(b.getStartTime());
+        });
+        for (LocalTime t : points) {
+            int n = (int) overlapping.stream()
+                    .filter(b -> !b.getStartTime().isAfter(t) && b.getStartTime().plusMinutes(b.getDurationMinutes()).isAfter(t))
+                    .count();
+            peak = Math.max(peak, n);
+        }
+        return peak;
     }
 
     private static boolean overlaps(LocalTime aStart, LocalTime aEnd, LocalTime bStart, LocalTime bEnd) {
@@ -306,11 +505,16 @@ public class CatalogService {
             throw new IllegalArgumentException("Time must look like 14:00");
         }
         LocalTime end = start.plusMinutes(s.getDurationMinutes());
-        if (start.isBefore(OPEN) || end.isAfter(CLOSE) || start.getMinute() % SLOT_MINUTES != 0) {
+        if (start.getMinute() % SLOT_MINUTES != 0) {
             throw new IllegalArgumentException("Pick one of the available times");
         }
 
         Long salonId = s.getSalonId() != null ? s.getSalonId() : (in.salonId() != null ? in.salonId() : p.getSalonId());
+        SalonSchedule.Hours hours = hoursFor(salonId, in.date());
+        if (hours == null) throw new IllegalArgumentException("The salon is closed that day");
+        if (start.isBefore(hours.open()) || end.isAfter(hours.close())) {
+            throw new IllegalArgumentException("The salon is open " + hours.open() + " to " + hours.close() + " that day");
+        }
         boolean staff = isStaff(p);
         if (staff && !isAdmin(p) && !Objects.equals(salonId, p.getSalonId())) {
             throw new AccessDeniedException("Staff can only book for their own salon");
@@ -337,6 +541,15 @@ public class CatalogService {
                     .filter(b -> b.getStatus() != Booking.Status.CANCELLED)
                     .anyMatch(b -> overlaps(start, end, b.getStartTime(), b.getStartTime().plusMinutes(b.getDurationMinutes())));
             if (clash) throw new BookingConflictException(stylistName + " is already booked at that time");
+        }
+
+        // Chairs: never more visits at once than the salon has chairs.
+        if (salonId != null) {
+            int chairs = chairsAt(salonId);
+            if (chairsInUse(active(bookings.findBySalonIdAndBookingDate(salonId, in.date())), start, end) >= chairs) {
+                throw new BookingConflictException("All " + chairs + " chair" + (chairs == 1 ? " is" : "s are")
+                        + " booked at that time. Please pick another time.");
+            }
         }
 
         // Client

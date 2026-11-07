@@ -76,7 +76,8 @@ public class ConsultationControllerImpl implements ConsultationController {
         }
         Object note = body.get("note");
         return ResponseEntity.ok(ApiResponse.ok(
-                service.decideSupervision(id, decision, note != null ? note.toString() : null, principal),
+                service.decideSupervision(id, decision, note != null ? note.toString() : null,
+                        body.get("consultation") instanceof Map<?, ?> m ? castMap(m) : null, principal),
                 decision ? "Approved" : "Sent back to the student"));
     }
 
@@ -112,5 +113,10 @@ public class ConsultationControllerImpl implements ConsultationController {
         Integer count = body != null ? body.get("count") : null;
         if (count == null) throw new IllegalArgumentException("Body must be {\"count\": <number>}");
         return ResponseEntity.ok(ApiResponse.ok(service.setChairCount(salonId, count, principal), "Chair count updated"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> castMap(Map<?, ?> m) {
+        return (Map<String, Object>) m;
     }
 }

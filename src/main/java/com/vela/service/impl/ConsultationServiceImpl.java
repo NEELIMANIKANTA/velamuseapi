@@ -52,6 +52,26 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final UserRepository users;
     private final JsonMapper json;
 
+    /** Salon hours and the student daily limit live in the catalog module. */
+    private com.vela.catalog.CatalogService catalog;
+    private com.vela.repository.SalonRepository salonRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setCatalog(@org.springframework.context.annotation.Lazy com.vela.catalog.CatalogService catalog,
+                    com.vela.repository.SalonRepository salonRepository) {
+        this.catalog = catalog;
+        this.salonRepository = salonRepository;
+    }
+
+    /**
+     * Results a supervisor reviews. Once a student sends the consultation for approval, these
+     * can only be changed by the supervisor (the student may still add confidence ratings,
+     * chair details and the visit time afterwards).
+     */
+    private static final Set<String> REVIEWED_FIELDS = Set.of(
+            "service", "servicePrice", "durationMinutes", "agreedFormula", "conflicts", "clarityScore",
+            "summary", "prescribedProducts", "clientSummary", "stylistConclusion", "imageAnalysisNotes", "notes");
+
     public ConsultationServiceImpl(ConsultationRecordRepository consultations,
                                    ChairStationRecordRepository chairs,
                                    SalonChairSettingsRepository chairSettings,
@@ -98,6 +118,25 @@ public class ConsultationServiceImpl implements ConsultationService {
         }
         if (existing.isPresent() && existing.get().getSignedAt() != null) {
             requireUnchangedAgreement(existing.get(), caseJson);
+        }
+
+        if (existing.isEmpty() && AccessRules.isStudentOnly(p)) {
+            requireUnderStudentDailyLimit(p, salonId);
+        }
+        if (existing.isPresent() && AccessRules.isStudentOnly(p)) {
+            String st = existing.get().getSupervisionStatus();
+            if ("REQUESTED".equals(st) || "APPROVED".equals(st)) {
+                Map<String, Object> stored = readJson(existing.get().getPayload());
+                if (stored != null) {
+                    Map<String, Object> merged = new LinkedHashMap<>(caseJson);
+                    for (String k : REVIEWED_FIELDS) {
+                        if (stored.containsKey(k)) merged.put(k, stored.get(k));
+                        else merged.remove(k);
+                    }
+                    if (stored.containsKey("supervisorEdited")) merged.put("supervisorEdited", stored.get("supervisorEdited"));
+                    caseJson = merged;
+                }
+            }
         }
 
         ConsultationRecord record = existing.orElseGet(() ->
@@ -237,7 +276,9 @@ public class ConsultationServiceImpl implements ConsultationService {
             }
         });
 
-        saveConsultation(caseJson, p); // same salon / client access rules as a normal save
+        // Same salon / client access rules as a normal save; for students the reviewed
+        // results come from the approved version, not from the device.
+        caseJson = saveConsultation(caseJson, p);
         ConsultationRecord record = consultations.findById(id).orElseThrow();
 
         LocalDateTime signedAt = LocalDateTime.now();
@@ -388,6 +429,13 @@ public class ConsultationServiceImpl implements ConsultationService {
     @Override
     @Transactional
     public Map<String, Object> decideSupervision(String id, boolean approve, String note, UserPrincipal p) {
+        return decideSupervision(id, approve, note, null, p);
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> decideSupervision(String id, boolean approve, String note, Map<String, Object> edits,
+                                                 UserPrincipal p) {
         requireSupervisor(p);
         ConsultationRecord r = consultations.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Consultation not found: " + id));
@@ -402,6 +450,24 @@ public class ConsultationServiceImpl implements ConsultationService {
         }
         if (!approve && (note == null || note.isBlank())) {
             throw new IllegalArgumentException("Please say what the student should change");
+        }
+        if (approve && edits != null && !edits.isEmpty()) {
+            if (edits.get("id") != null && !id.equals(str(edits.get("id")))) {
+                throw new IllegalArgumentException("Consultation id in the edits does not match the URL");
+            }
+            Map<String, Object> stored = readJson(r.getPayload());
+            if (stored == null) stored = new LinkedHashMap<>();
+            List<String> changed = new ArrayList<>();
+            for (String k : REVIEWED_FIELDS) {
+                if (edits.containsKey(k) && !canonical(edits.get(k)).equals(canonical(stored.get(k)))) {
+                    stored.put(k, edits.get(k));
+                    changed.add(k);
+                }
+            }
+            if (!changed.isEmpty()) {
+                stored.put("supervisorEdited", changed);
+                r.setPayload(json.writeValueAsString(stored));
+            }
         }
         r.setSupervisionStatus(approve ? "APPROVED" : "REJECTED");
         r.setSupervisorUserId(p.getUserId());
@@ -420,6 +486,36 @@ public class ConsultationServiceImpl implements ConsultationService {
                 && StylistLicenseController.isLicensedProfessional(users.findById(p.getUserId()).orElse(null))) return;
         if (hasRole(p, Role.ROLE_STYLIST)) throw StylistLicenseController.notLicensed();
         throw new AccessDeniedException("Only a licensed stylist or the salon manager can supervise students");
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean studentMayRunAi(String id, Long studentUserId) {
+        return id != null && consultations.findById(id)
+                .filter(r -> Objects.equals(r.getCreatedByUserId(), studentUserId))
+                .map(r -> !"REQUESTED".equals(r.getSupervisionStatus()) && !"APPROVED".equals(r.getSupervisionStatus()))
+                .orElse(false);
+    }
+
+    /** A student may start only so many consultations per day (salon time); the manager sets the number. */
+    private void requireUnderStudentDailyLimit(UserPrincipal p, Long salonId) {
+        Long salon = salonId != null ? salonId : p.getSalonId();
+        int limit = catalog != null ? catalog.studentDailyLimit(salon)
+                : com.vela.catalog.SalonSchedule.DEFAULT_STUDENT_DAILY_LIMIT;
+        String tz = null;
+        if (salon != null && salonRepository != null) {
+            tz = salonRepository.findById(salon).map(com.vela.entity.Salon::getTimeZone).orElse(null);
+        }
+        java.time.ZoneId zone = java.time.ZoneId.of(com.vela.config.UsTimeZones.orDefault(tz));
+        LocalDateTime dayStart = java.time.LocalDate.now(zone).atStartOfDay(zone)
+                .withZoneSameInstant(java.time.ZoneId.systemDefault()).toLocalDateTime();
+        long today = consultations.countByCreatedByUserIdAndCreatedAtGreaterThanEqual(p.getUserId(), dayStart);
+        if (today >= limit) {
+            throw new IllegalArgumentException(limit == 0
+                    ? "Your salon is not taking student consultations right now. Ask your manager."
+                    : "You have reached today's limit of " + limit + " consultation" + (limit == 1 ? "" : "s")
+                      + ". Your manager can change this limit.");
+        }
     }
 
     /** True when the caller may run AI / sign for this consultation (students need approval). */
@@ -443,6 +539,7 @@ public class ConsultationServiceImpl implements ConsultationService {
         m.put("supervisorName", r.getSupervisorName());
         m.put("decidedAt", r.getSupervisionDecidedAt());
         m.put("note", r.getSupervisionNote());
+        m.put("consultation", readJson(r.getPayload()));
         return m;
     }
 

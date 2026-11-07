@@ -73,6 +73,25 @@ public class CatalogController {
         return ResponseEntity.ok(ApiResponse.ok("deleted", "Service deleted"));
     }
 
+    /** Active salons, nearest first when lat/lng are given. */
+    @GetMapping("/salons")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> salons(
+            @RequestParam(name = "lat", required = false) Double lat,
+            @RequestParam(name = "lng", required = false) Double lng) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.salons(lat, lng), "Salons"));
+    }
+
+    @GetMapping("/salons/{id}/schedule")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> schedule(@PathVariable("id") Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.schedule(id), "Salon schedule"));
+    }
+
+    @PutMapping("/salons/{id}/schedule")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> saveSchedule(@PathVariable("id") Long id,
+                                                                         @RequestBody CatalogService.ScheduleInput in) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.saveSchedule(id, in), "Salon hours saved"));
+    }
+
     @GetMapping("/stylists")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> stylists(
             @RequestParam(name = "salonId", required = false) Long salonId) {

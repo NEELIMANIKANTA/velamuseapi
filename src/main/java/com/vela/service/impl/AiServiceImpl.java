@@ -160,11 +160,13 @@ public class AiServiceImpl implements AiService {
     @Override
     @Transactional(readOnly = true)
     public Map<String, Object> evaluateConsultation(AiEvaluateRequest req) {
-        // Students may only run the AI on a consultation a licensed stylist / manager approved.
-        if (AccessRules.isStudentOnly(accessRules.current())
-                && !consultationService.isApprovedForStudent(req.getConsultationId())) {
+        // Students run the AI on their own saved draft (counted against the salon's daily limit),
+        // then send the finished consultation for approval. After that only the supervisor changes it.
+        var caller = accessRules.current();
+        if (AccessRules.isStudentOnly(caller)
+                && !consultationService.studentMayRunAi(req.getConsultationId(), caller.getUserId())) {
             throw new org.springframework.security.access.AccessDeniedException(
-                    "A licensed stylist or the salon manager must approve this consultation before the AI analysis");
+                    "Save this consultation first. Once it is sent for approval only your supervisor can change the results.");
         }
         AiProviderConfig cfg = loadConfig();
         boolean gemini = GEMINI.equals(cfg.getProvider());
