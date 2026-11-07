@@ -23,7 +23,14 @@ Work top to bottom. Steps marked **⚠** are the ones that break things if skipp
       The old key was in source code, so creating a new restricted key is better than restricting the old one.
 - [ ] **⚠ Google Sign-In clients** in the same Cloud project as the Web client
       `105192019909-p0tg27baj2binqiecbgcr8ec1fgl9b4l.apps.googleusercontent.com`:
-  - [ ] Android OAuth client with the package name and the **release** SHA-1 (and the Play App Signing SHA-1).
+  - **Keep the existing Web client** (it stays in `app_config.dart` and on the backend). Only add new
+    **Android** / **iOS** clients; their IDs are not put in code, Google matches by package + SHA-1.
+  - [ ] **⚠ Android OAuth client** for package `com.velamuse.app` (Google sign-in fails with error 10 until it
+        exists). Add these SHA-1 fingerprints to it (one client can hold several):
+    - [ ] debug key (for `flutter run` on the dev PC): `B4:6B:ED:0E:5F:AA:4A:C3:AB:BD:30:06:2E:EB:86:F9:CD:02:9A:CC`
+    - [ ] release / upload key (after creating it in step 6): `keytool -list -v -keystore <upload.jks>`
+    - [ ] Play App Signing key (Play Console → App integrity, after the first upload)
+  - [ ] You can delete the old Android client for `com.example.vela` once the new one works.
   - [ ] iOS OAuth client; add its `GIDClientID` and reversed-client-ID URL scheme to `ios/Runner/Info.plist`
         (not configured yet).
   - The backend verifies ID tokens issued for the Web client ID (default). If you add more, set
