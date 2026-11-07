@@ -66,7 +66,10 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOriginPatterns(List.of("*"));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Requested-With", "Accept", "Origin"));
+        // The app sends X-Device-* on every request (device list / audit); browsers block requests
+        // whose headers aren't listed here, which broke sign-in on the web build.
+        configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-Requested-With", "Accept", "Origin",
+                "X-Device-Name", "X-Device-Model", "X-Device-Type", "X-Device-Id"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
 
