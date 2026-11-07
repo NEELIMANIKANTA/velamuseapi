@@ -459,7 +459,7 @@ public class ConsultationServiceImpl implements ConsultationService {
             if (stored == null) stored = new LinkedHashMap<>();
             List<String> changed = new ArrayList<>();
             for (String k : REVIEWED_FIELDS) {
-                if (edits.containsKey(k) && !canonical(edits.get(k)).equals(canonical(stored.get(k)))) {
+                if (edits.containsKey(k) && !sameValue(edits.get(k), stored.get(k))) {
                     stored.put(k, edits.get(k));
                     changed.add(k);
                 }
@@ -553,6 +553,36 @@ public class ConsultationServiceImpl implements ConsultationService {
         boolean png = bytes.length > 8 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
         if (!png) throw new IllegalArgumentException(label + " must be a PNG image");
         if (bytes.length > MAX_SIGNATURE_BYTES) throw new IllegalArgumentException(label + " is too large");
+    }
+
+    /**
+     * Same meaning for a supervisor's edit: 85 equals 85.0, and missing / "" / an object whose
+     * values are all empty are all "nothing".
+     */
+    private boolean sameValue(Object a, Object b) {
+        Object x = normalized(a);
+        Object y = normalized(b);
+        if (x == null || y == null) return x == y;
+        return canonical(x).equals(canonical(y));
+    }
+
+    private static Object normalized(Object v) {
+        if (v == null) return null;
+        if (v instanceof String s) return s.isBlank() ? null : s.trim();
+        if (v instanceof Number n) return new java.math.BigDecimal(n.toString()).stripTrailingZeros().toPlainString();
+        if (v instanceof Map<?, ?> m) {
+            Map<String, Object> out = new TreeMap<>();
+            m.forEach((k, val) -> {
+                Object nv = normalized(val);
+                if (nv != null) out.put(String.valueOf(k), nv);
+            });
+            return out.isEmpty() ? null : out;
+        }
+        if (v instanceof List<?> l) {
+            List<Object> out = l.stream().map(ConsultationServiceImpl::normalized).toList();
+            return out.isEmpty() ? null : out;
+        }
+        return v;
     }
 
     /** JSON with map keys sorted at every level, so equal content always gives the same string. */
