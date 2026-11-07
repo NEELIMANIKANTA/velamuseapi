@@ -73,6 +73,12 @@ public class CatalogController {
         return ResponseEntity.ok(ApiResponse.ok("deleted", "Service deleted"));
     }
 
+    @GetMapping("/stylists")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> stylists(
+            @RequestParam(name = "salonId", required = false) Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.stylists(salonId), "Stylists"));
+    }
+
     @GetMapping("/services/{id}/availability")
     public ResponseEntity<ApiResponse<Map<String, Object>>> availability(
             @PathVariable("id") Long id,

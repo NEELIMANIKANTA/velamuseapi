@@ -52,6 +52,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/app/**").permitAll()
                         // Public files are served openly; private files are checked in StorageService.
                         .requestMatchers(HttpMethod.GET, "/api/v1/storage/**").permitAll()
+                        // Academy video streams: sign-in header or a signed, expiring link (checked in AcademyController).
+                        .requestMatchers(HttpMethod.GET, "/api/v1/academy/videos/*/stream").permitAll()
                         // Only the health probe is public (used by the app's backend status pill).
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .anyRequest().authenticated()

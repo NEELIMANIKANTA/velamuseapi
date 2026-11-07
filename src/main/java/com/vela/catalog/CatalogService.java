@@ -229,6 +229,30 @@ public class CatalogService {
         throw new AccessDeniedException("Stylists can only change their own services");
     }
 
+    // ------------------------------------------------------------------ stylist directory
+
+    /** Who a client can book at a salon: active stylists (and managers who take chairs). Name and photo only. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> stylists(Long salonId) {
+        UserPrincipal p = access.current();
+        Long salon = salonId != null ? salonId : p.getSalonId();
+        if (salon == null) return List.of();
+        Map<Long, User> found = new LinkedHashMap<>();
+        for (Role r : List.of(Role.ROLE_STYLIST, Role.ROLE_MANAGER)) {
+            for (User u : users.findBySalonIdAndRole(salon, r)) {
+                if (u.isActive()) found.putIfAbsent(u.getUserId(), u);
+            }
+        }
+        return found.values().stream().map(u -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("userId", u.getUserId());
+            m.put("fullName", u.getFullName());
+            m.put("avatarUrl", u.getAvatarUrl());
+            m.put("licensed", u.isLicenseValid());
+            return m;
+        }).toList();
+    }
+
     // ------------------------------------------------------------------ availability & booking
 
     /** Free start times for a service on a date (salon local time). stylistId null = "any stylist". */
@@ -478,7 +502,10 @@ public class CatalogService {
         m.put("bookingDate", b.getBookingDate().toString());
         m.put("startTime", b.getStartTime().toString());
         m.put("endTime", b.getStartTime().plusMinutes(b.getDurationMinutes()).toString());
-        m.put("timeZone", zoneOf(b.getSalonId()).getId());
+        ZoneId zone = zoneOf(b.getSalonId());
+        m.put("timeZone", zone.getId());
+        // Exact moment (UTC) so phones in any time zone can tell upcoming from past.
+        m.put("startsAt", ZonedDateTime.of(b.getBookingDate(), b.getStartTime(), zone).toInstant().toString());
         m.put("notes", b.getNotes());
         m.put("status", b.getStatus());
         m.put("reviewed", reviews.existsByBookingId(b.getId()));

@@ -44,6 +44,7 @@ public class AcademyService {
     private final PracticeSubmissionRepository practice;
     private final UserRepository users;
     private final AccessRules access;
+    private final VideoLinkSigner linkSigner;
 
     // ------------------------------------------------------------------ who is who
 
@@ -122,6 +123,24 @@ public class AcademyService {
             if (assigned) return v;
         }
         throw new AccessDeniedException("You can't watch this video");
+    }
+
+    /** After the normal access check: a playback link valid for a few hours (no header needed). */
+    @Transactional(readOnly = true)
+    public Map<String, Object> playbackLink(String videoId) {
+        VideoAsset v = videoForPlayback(videoId);
+        long exp = linkSigner.expiry();
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("url", "/academy/videos/" + v.getId() + "/stream?exp=" + exp + "&sig=" + linkSigner.sign(v.getId(), exp));
+        m.put("expiresAt", java.time.Instant.ofEpochSecond(exp).toString());
+        return m;
+    }
+
+    /** Video for a signed link; null if the link is missing, wrong or expired. */
+    @Transactional(readOnly = true)
+    public VideoAsset videoForSignedLink(String videoId, Long exp, String sig) {
+        if (!linkSigner.valid(videoId, exp, sig)) return null;
+        return videos.findById(videoId).orElse(null);
     }
 
     public InputStream openRange(VideoAsset v, long start, long endInclusive) throws IOException {
@@ -296,6 +315,45 @@ public class AcademyService {
         s.setGradedByName(p.getFullName());
         s.setGradedAt(LocalDateTime.now());
         return practiceJson(practice.save(s));
+    }
+
+    // ------------------------------------------------------------------ storage self-test (admin)
+
+    /**
+     * Writes a tiny file to video storage, reads it back and deletes it, so an admin can see
+     * from the app that SeaweedFS (or the local folder) really works on this server.
+     */
+    public Map<String, Object> storageSelfTest() {
+        UserPrincipal p = access.current();
+        if (!AccessRules.isAdmin(p)) throw new AccessDeniedException("Only admins can test video storage");
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("store", store.describe());
+        String key = "healthcheck/" + UUID.randomUUID();
+        byte[] probe = ("vela-storage-check " + System.currentTimeMillis()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        long started = System.currentTimeMillis();
+        try {
+            store.put(key, new java.io.ByteArrayInputStream(probe), probe.length, "text/plain");
+            byte[] back;
+            try (InputStream in = store.open(key, 0, probe.length - 1)) {
+                back = in.readAllBytes();
+            }
+            boolean same = java.util.Arrays.equals(probe, back);
+            m.put("ok", same);
+            if (!same) m.put("error", "The file read back did not match what was written");
+        } catch (Exception e) {
+            m.put("ok", false);
+            m.put("error", e.getClass().getSimpleName() + ": " + e.getMessage());
+            log.warn("Video storage self-test failed on {}: {}", store.describe(), e.toString());
+        } finally {
+            try {
+                store.delete(key);
+            } catch (Exception ignored) {
+                // nothing to clean up if the write failed
+            }
+        }
+        m.put("millis", System.currentTimeMillis() - started);
+        m.put("maxUploadMb", MAX_VIDEO_BYTES / (1024 * 1024));
+        return m;
     }
 
     // ------------------------------------------------------------------ JSON shapes
