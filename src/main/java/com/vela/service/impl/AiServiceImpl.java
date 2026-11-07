@@ -7,7 +7,9 @@ import com.vela.model.request.AiEvaluateRequest;
 import com.vela.model.request.AiTestRequest;
 import com.vela.model.response.AiConfigResponse;
 import com.vela.repository.AiProviderConfigRepository;
+import com.vela.security.AccessRules;
 import com.vela.service.AiService;
+import com.vela.service.ConsultationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -44,12 +46,19 @@ public class AiServiceImpl implements AiService {
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
+    private final AccessRules accessRules;
+    private final ConsultationService consultationService;
+
     public AiServiceImpl(AiProviderConfigRepository repository,
+                         AccessRules accessRules,
+                         ConsultationService consultationService,
                          ObjectProvider<JsonMapper> jsonMapper,
                          @Value("${ai.gemini.api-key:}") String serverGeminiKey,
                          @Value("${ai.openai.api-key:}") String serverOpenAiKey) {
         this.repository = repository;
-        this.json = jsonMapper.getIfAvailable(() -> JsonMapper.builder().build());
+        this.accessRules = accessRules;
+        this.consultationService = consultationService;
+        this.json =jsonMapper.getIfAvailable(() -> JsonMapper.builder().build());
         this.serverGeminiKey = serverGeminiKey == null ? "" : serverGeminiKey.trim();
         this.serverOpenAiKey = serverOpenAiKey == null ? "" : serverOpenAiKey.trim();
     }
@@ -151,6 +160,12 @@ public class AiServiceImpl implements AiService {
     @Override
     @Transactional(readOnly = true)
     public Map<String, Object> evaluateConsultation(AiEvaluateRequest req) {
+        // Students may only run the AI on a consultation a licensed stylist / manager approved.
+        if (AccessRules.isStudentOnly(accessRules.current())
+                && !consultationService.isApprovedForStudent(req.getConsultationId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "A licensed stylist or the salon manager must approve this consultation before the AI analysis");
+        }
         AiProviderConfig cfg = loadConfig();
         boolean gemini = GEMINI.equals(cfg.getProvider());
         String key = gemini ? geminiKey(cfg) : openAiKey(cfg);

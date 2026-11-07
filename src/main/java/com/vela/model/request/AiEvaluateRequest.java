@@ -27,4 +27,7 @@ public class AiEvaluateRequest {
      * are dropped on the server (safe default, also for older app versions).
      */
     private boolean photoConsent;
+
+    /** Required for students: the consultation a supervisor approved. */
+    private String consultationId;
 }

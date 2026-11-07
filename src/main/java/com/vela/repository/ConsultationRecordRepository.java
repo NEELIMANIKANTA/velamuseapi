@@ -14,4 +14,8 @@ public interface ConsultationRecordRepository extends JpaRepository<Consultation
     List<ConsultationRecord> findBySalonIdIsNullOrderByCreatedAtDesc();
 
     List<ConsultationRecord> findByClientEmailIgnoreCaseOrderByCreatedAtDesc(String clientEmail);
+
+    List<ConsultationRecord> findBySupervisionStatusOrderBySupervisionRequestedAtAsc(String status);
+
+    List<ConsultationRecord> findBySupervisionStatusAndSalonIdOrderBySupervisionRequestedAtAsc(String status, Long salonId);
 }

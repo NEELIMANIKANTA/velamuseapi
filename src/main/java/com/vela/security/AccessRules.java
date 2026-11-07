@@ -45,6 +45,12 @@ public class AccessRules {
         return has(p, Role.ROLE_ADMIN);
     }
 
+    /** A student with no stylist / manager / admin role: needs a supervisor's approval. */
+    public static boolean isStudentOnly(UserPrincipal p) {
+        return has(p, Role.ROLE_STUDENT)
+                && !has(p, Role.ROLE_STYLIST) && !has(p, Role.ROLE_MANAGER) && !has(p, Role.ROLE_ADMIN);
+    }
+
     /**
      * Salon the caller is limited to: null for admins (all salons), otherwise their own salon.
      * A manager with no salon gets nothing.

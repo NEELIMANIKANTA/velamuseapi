@@ -6,7 +6,10 @@ import com.vela.entity.ConsultationRecord;
 import com.vela.exception.ConsultationLockedException;
 import com.vela.model.request.ConsultationAmendRequest;
 import com.vela.model.request.ConsultationSignRequest;
+import com.vela.controller.StylistLicenseController;
 import com.vela.repository.ConsultationAmendmentRepository;
+import com.vela.repository.UserRepository;
+import com.vela.security.AccessRules;
 import com.vela.entity.Role;
 import com.vela.entity.SalonChairSettings;
 import com.vela.repository.ChairStationRecordRepository;
@@ -46,13 +49,16 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final ChairStationRecordRepository chairs;
     private final SalonChairSettingsRepository chairSettings;
     private final ConsultationAmendmentRepository amendments;
+    private final UserRepository users;
     private final JsonMapper json;
 
     public ConsultationServiceImpl(ConsultationRecordRepository consultations,
                                    ChairStationRecordRepository chairs,
                                    SalonChairSettingsRepository chairSettings,
                                    ConsultationAmendmentRepository amendments,
+                                   UserRepository users,
                                    ObjectProvider<JsonMapper> jsonMapper) {
+        this.users = users;
         this.consultations = consultations;
         this.chairs = chairs;
         this.chairSettings = chairSettings;
@@ -139,6 +145,10 @@ public class ConsultationServiceImpl implements ConsultationService {
         if (m == null) return null;
         m = new LinkedHashMap<>(m);
         m.put("locked", r.getSignedAt() != null);
+        if (r.getSupervisionStatus() != null) {
+            m.put("supervisionStatus", r.getSupervisionStatus());
+            m.put("supervisorName", r.getSupervisorName());
+        }
         if (r.getSignedAt() != null) {
             m.put("signedAt", r.getSignedAt());
             m.put("signedByName", r.getSignedByName());
@@ -187,7 +197,28 @@ public class ConsultationServiceImpl implements ConsultationService {
     public Map<String, Object> signConsultation(String id, ConsultationSignRequest req, UserPrincipal p,
                                                 String ip, String device) {
         requireUser(p);
-        if (!hasRole(p, Role.ROLE_STYLIST) && !hasRole(p, Role.ROLE_MANAGER)) {
+        // Who is the professional signer? Manager, a verified licensed stylist, or, for a
+        // student's consultation, the stylist/manager who approved it.
+        Long professionalId;
+        String professionalName;
+        if (hasRole(p, Role.ROLE_MANAGER)) {
+            professionalId = p.getUserId();
+            professionalName = p.getFullName();
+        } else if (hasRole(p, Role.ROLE_STYLIST)) {
+            if (!StylistLicenseController.isLicensedProfessional(users.findById(p.getUserId()).orElse(null))) {
+                throw StylistLicenseController.notLicensed();
+            }
+            professionalId = p.getUserId();
+            professionalName = p.getFullName();
+        } else if (AccessRules.isStudentOnly(p)) {
+            ConsultationRecord draft = consultations.findById(id).orElse(null);
+            if (draft == null || !"APPROVED".equals(draft.getSupervisionStatus())) {
+                throw new AccessDeniedException(
+                        "A licensed stylist or the salon manager must approve this student consultation first");
+            }
+            professionalId = draft.getSupervisorUserId();
+            professionalName = draft.getSupervisorName();
+        } else {
             throw new AccessDeniedException("Only a licensed stylist or the salon manager can sign as the professional");
         }
         if (!req.isPlanConsent() || !req.isEsignConsent()) {
@@ -214,8 +245,8 @@ public class ConsultationServiceImpl implements ConsultationService {
         String clientName = req.getClientSignerName().trim();
         record.setSignedAt(signedAt);
         record.setSignedPayload(json.writeValueAsString(agreement));
-        record.setSignedByUserId(p.getUserId());
-        record.setSignedByName(p.getFullName());
+        record.setSignedByUserId(professionalId);
+        record.setSignedByName(professionalName);
         record.setClientSignerName(clientName);
         record.setClientSignature(req.getClientSignature().trim());
         record.setStylistSignature(req.getStylistSignature().trim());
@@ -303,6 +334,116 @@ public class ConsultationServiceImpl implements ConsultationService {
             m.put("changes", a.getChanges() != null ? readJson(a.getChanges()) : null);
             return m;
         }).toList();
+    }
+
+    // ------------------------------------------------------------------ student supervision
+
+    @Override
+    @Transactional
+    public Map<String, Object> requestSupervision(String id, Map<String, Object> caseJson, UserPrincipal p) {
+        requireUser(p);
+        if (!isStaff(p)) throw new AccessDeniedException("Only salon staff can request supervision");
+        if (!id.equals(str(caseJson.get("id")))) {
+            throw new IllegalArgumentException("Consultation id in the body does not match the URL");
+        }
+        consultations.findById(id).ifPresent(r -> {
+            if (r.getSignedAt() != null) throw new ConsultationLockedException("This consultation is already signed");
+        });
+        saveConsultation(caseJson, p); // draft, same salon rules
+        ConsultationRecord r = consultations.findById(id).orElseThrow();
+        if (!"APPROVED".equals(r.getSupervisionStatus())) {
+            r.setSupervisionStatus("REQUESTED");
+            r.setSupervisionRequestedBy(p.getUserId());
+            r.setSupervisionRequestedByName(p.getFullName());
+            r.setSupervisionRequestedAt(LocalDateTime.now());
+            r.setSupervisorUserId(null);
+            r.setSupervisorName(null);
+            r.setSupervisionDecidedAt(null);
+            r.setSupervisionNote(null);
+            consultations.save(r);
+        }
+        return supervisionOf(r);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Object> getSupervision(String id, UserPrincipal p) {
+        requireUser(p);
+        ConsultationRecord r = consultations.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Consultation not found: " + id));
+        if (!canSee(r, p)) throw new AccessDeniedException("You can't view this consultation");
+        return supervisionOf(r);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> pendingSupervision(UserPrincipal p) {
+        requireSupervisor(p);
+        List<ConsultationRecord> rows = isAdmin(p)
+                ? consultations.findBySupervisionStatusOrderBySupervisionRequestedAtAsc("REQUESTED")
+                : consultations.findBySupervisionStatusAndSalonIdOrderBySupervisionRequestedAtAsc("REQUESTED", p.getSalonId());
+        return rows.stream().map(this::supervisionOf).toList();
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> decideSupervision(String id, boolean approve, String note, UserPrincipal p) {
+        requireSupervisor(p);
+        ConsultationRecord r = consultations.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Consultation not found: " + id));
+        if (!isAdmin(p) && !Objects.equals(r.getSalonId(), p.getSalonId())) {
+            throw new AccessDeniedException("This consultation belongs to another salon");
+        }
+        if (Objects.equals(r.getSupervisionRequestedBy(), p.getUserId())) {
+            throw new AccessDeniedException("You can't approve your own consultation");
+        }
+        if (!"REQUESTED".equals(r.getSupervisionStatus())) {
+            throw new ConsultationLockedException("There is no open approval request for this consultation");
+        }
+        if (!approve && (note == null || note.isBlank())) {
+            throw new IllegalArgumentException("Please say what the student should change");
+        }
+        r.setSupervisionStatus(approve ? "APPROVED" : "REJECTED");
+        r.setSupervisorUserId(p.getUserId());
+        r.setSupervisorName(p.getFullName());
+        r.setSupervisionDecidedAt(LocalDateTime.now());
+        r.setSupervisionNote(truncate(note != null ? note.trim() : null, 300));
+        consultations.save(r);
+        return supervisionOf(r);
+    }
+
+    /** Licensed stylist or manager (admins too) may supervise students. */
+    private void requireSupervisor(UserPrincipal p) {
+        requireUser(p);
+        if (isAdmin(p) || hasRole(p, Role.ROLE_MANAGER)) return;
+        if (hasRole(p, Role.ROLE_STYLIST)
+                && StylistLicenseController.isLicensedProfessional(users.findById(p.getUserId()).orElse(null))) return;
+        if (hasRole(p, Role.ROLE_STYLIST)) throw StylistLicenseController.notLicensed();
+        throw new AccessDeniedException("Only a licensed stylist or the salon manager can supervise students");
+    }
+
+    /** True when the caller may run AI / sign for this consultation (students need approval). */
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isApprovedForStudent(String id) {
+        return id != null && consultations.findById(id)
+                .map(r -> "APPROVED".equals(r.getSupervisionStatus())).orElse(false);
+    }
+
+    private Map<String, Object> supervisionOf(ConsultationRecord r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        Map<String, Object> c = Optional.ofNullable(readJson(r.getPayload())).orElse(Map.of());
+        m.put("id", r.getId());
+        m.put("status", r.getSupervisionStatus() != null ? r.getSupervisionStatus() : "NOT_REQUESTED");
+        m.put("clientName", c.get("clientName"));
+        m.put("service", c.get("service"));
+        m.put("agreedFormula", c.get("agreedFormula"));
+        m.put("requestedByName", r.getSupervisionRequestedByName());
+        m.put("requestedAt", r.getSupervisionRequestedAt());
+        m.put("supervisorName", r.getSupervisorName());
+        m.put("decidedAt", r.getSupervisionDecidedAt());
+        m.put("note", r.getSupervisionNote());
+        return m;
     }
 
     private static void validatePng(String base64, String label) {

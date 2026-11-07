@@ -46,6 +46,33 @@ public class ConsultationRecord {
     @Column(name = "created_by_user_id")
     private Long createdByUserId;
 
+    // ---- Student supervision: a licensed stylist or manager approves before AI and signing. ----
+
+    /** null (not needed), REQUESTED, APPROVED or REJECTED */
+    @Column(name = "supervision_status", length = 20)
+    private String supervisionStatus;
+
+    @Column(name = "supervision_requested_by")
+    private Long supervisionRequestedBy;
+
+    @Column(name = "supervision_requested_by_name", length = 150)
+    private String supervisionRequestedByName;
+
+    @Column(name = "supervision_requested_at")
+    private LocalDateTime supervisionRequestedAt;
+
+    @Column(name = "supervisor_user_id")
+    private Long supervisorUserId;
+
+    @Column(name = "supervisor_name", length = 150)
+    private String supervisorName;
+
+    @Column(name = "supervision_decided_at")
+    private LocalDateTime supervisionDecidedAt;
+
+    @Column(name = "supervision_note", length = 300)
+    private String supervisionNote;
+
     // ---- Electronic signature (US ESIGN / UETA). Set once by /sign, never changed. ----
 
     /** Server time (UTC) the agreement was signed. Non-null = locked. */

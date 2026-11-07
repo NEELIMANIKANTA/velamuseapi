@@ -26,6 +26,11 @@ public class UserResponse {
     private String authProvider;
     private String avatarUrl;
     private boolean verified;
+    private String licenseNumber;
+    private String licenseState;
+    private java.time.LocalDate licenseExpiry;
+    private String licenseStatus;
+    private LocalDateTime licenseVerifiedAt;
     private boolean active;
     private LocalDateTime createdAt;
 
@@ -44,6 +49,11 @@ public class UserResponse {
                 .authProvider(user.getAuthProvider())
                 .avatarUrl(user.getAvatarUrl())
                 .verified(user.isVerified())
+                .licenseNumber(user.getLicenseNumber())
+                .licenseState(user.getLicenseState())
+                .licenseExpiry(user.getLicenseExpiry())
+                .licenseStatus(user.getLicenseStatus())
+                .licenseVerifiedAt(user.getLicenseVerifiedAt())
                 .active(user.isActive())
                 .createdAt(user.getCreatedAt())
                 .build();

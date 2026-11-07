@@ -87,6 +87,37 @@ public class User {
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 
+    // ---- State cosmetology license (stylists). Verified by a manager or admin. ----
+
+    @Column(name = "license_number", length = 40)
+    private String licenseNumber;
+
+    /** Two-letter US state code of the issuing board, e.g. NY. */
+    @Column(name = "license_state", length = 2)
+    private String licenseState;
+
+    @Column(name = "license_expiry")
+    private java.time.LocalDate licenseExpiry;
+
+    /** Set when a manager/admin checked the license; cleared whenever the license changes. */
+    @Column(name = "license_verified_at")
+    private LocalDateTime licenseVerifiedAt;
+
+    @Column(name = "license_verified_by")
+    private Long licenseVerifiedBy;
+
+    /** NONE, PENDING, VERIFIED or EXPIRED. */
+    public String getLicenseStatus() {
+        if (licenseNumber == null || licenseNumber.isBlank()) return "NONE";
+        if (licenseExpiry != null && licenseExpiry.isBefore(java.time.LocalDate.now())) return "EXPIRED";
+        return licenseVerifiedAt != null ? "VERIFIED" : "PENDING";
+    }
+
+    /** Verified and not expired: may sign and supervise as a licensed professional. */
+    public boolean isLicenseValid() {
+        return "VERIFIED".equals(getLicenseStatus());
+    }
+
     @PrePersist
     protected void onCreate() {
         if (this.createdAt == null) {

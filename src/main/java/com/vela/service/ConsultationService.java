@@ -27,6 +27,18 @@ public interface ConsultationService {
 
     List<Map<String, Object>> listAmendments(String id, UserPrincipal principal);
 
+    /** Student asks a licensed stylist / manager to approve the plan before AI and signing. */
+    Map<String, Object> requestSupervision(String id, Map<String, Object> caseJson, UserPrincipal principal);
+
+    Map<String, Object> getSupervision(String id, UserPrincipal principal);
+
+    /** Open requests in the supervisor's salon (all salons for admins). */
+    List<Map<String, Object>> pendingSupervision(UserPrincipal principal);
+
+    Map<String, Object> decideSupervision(String id, boolean approve, String note, UserPrincipal principal);
+
+    boolean isApprovedForStudent(String consultationId);
+
     List<Map<String, Object>> listConsultations(Long salonId, String clientEmail, UserPrincipal principal);
 
     List<Map<String, Object>> getChairStations(Long salonId, UserPrincipal principal);

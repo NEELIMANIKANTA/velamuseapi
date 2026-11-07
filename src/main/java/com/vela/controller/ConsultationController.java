@@ -44,6 +44,29 @@ public interface ConsultationController {
             @PathVariable("id") String id,
             @AuthenticationPrincipal UserPrincipal principal);
 
+    /** Student asks for approval; body is the consultation as it stands. */
+    @PostMapping("/{id}/supervision")
+    ResponseEntity<ApiResponse<Map<String, Object>>> requestSupervision(
+            @PathVariable("id") String id,
+            @RequestBody Map<String, Object> caseJson,
+            @AuthenticationPrincipal UserPrincipal principal);
+
+    @GetMapping("/{id}/supervision")
+    ResponseEntity<ApiResponse<Map<String, Object>>> getSupervision(
+            @PathVariable("id") String id,
+            @AuthenticationPrincipal UserPrincipal principal);
+
+    @GetMapping("/supervision/pending")
+    ResponseEntity<ApiResponse<List<Map<String, Object>>>> pendingSupervision(
+            @AuthenticationPrincipal UserPrincipal principal);
+
+    /** body: {"approve": true|false, "note": "..."} (note required when rejecting) */
+    @PostMapping("/{id}/supervision/decision")
+    ResponseEntity<ApiResponse<Map<String, Object>>> decideSupervision(
+            @PathVariable("id") String id,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal);
+
     @GetMapping
     ResponseEntity<ApiResponse<List<Map<String, Object>>>> listConsultations(
             @RequestParam(name = "salonId", required = false) Long salonId,

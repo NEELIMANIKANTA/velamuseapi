@@ -56,8 +56,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<String>> handleAccessDenied(AccessDeniedException ex) {
+        // Our own checks explain why (e.g. "license must be verified"); Spring's generic one says "Access Denied".
+        String msg = ex.getMessage();
+        boolean generic = msg == null || msg.isBlank() || msg.equalsIgnoreCase("Access Denied");
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(ApiResponse.error("You do not have permission to perform this action"));
+                .body(ApiResponse.error(generic ? "You do not have permission to perform this action" : msg));
     }
 
     @ExceptionHandler(ConsultationLockedException.class)

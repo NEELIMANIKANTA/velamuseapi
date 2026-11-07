@@ -51,6 +51,36 @@ public class ConsultationControllerImpl implements ConsultationController {
     }
 
     @Override
+    public ResponseEntity<ApiResponse<Map<String, Object>>> requestSupervision(String id, Map<String, Object> caseJson,
+                                                                               UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(service.requestSupervision(id, caseJson, principal),
+                "Approval requested"));
+    }
+
+    @Override
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getSupervision(String id, UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(service.getSupervision(id, principal), "Supervision status"));
+    }
+
+    @Override
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> pendingSupervision(UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(service.pendingSupervision(principal), "Waiting for approval"));
+    }
+
+    @Override
+    public ResponseEntity<ApiResponse<Map<String, Object>>> decideSupervision(String id, Map<String, Object> body,
+                                                                              UserPrincipal principal) {
+        Object approve = body != null ? body.get("approve") : null;
+        if (!(approve instanceof Boolean decision)) {
+            throw new IllegalArgumentException("Body must include \"approve\": true or false");
+        }
+        Object note = body.get("note");
+        return ResponseEntity.ok(ApiResponse.ok(
+                service.decideSupervision(id, decision, note != null ? note.toString() : null, principal),
+                decision ? "Approved" : "Sent back to the student"));
+    }
+
+    @Override
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> listConsultations(Long salonId, String clientEmail,
                                                                                     UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.ok(service.listConsultations(salonId, clientEmail, principal),
