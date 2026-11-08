@@ -97,10 +97,48 @@ public class CatalogService {
                     seed("Silk Press & Thermal Care", "Styling & Blowout", 85.0, 60, "Women",
                             "Clarifying wash, steam mask, heat protection and silk press."),
                     seed("Bond Repair Treatment", "Hair & Scalp Care", 55.0, 30, "Unisex",
-                            "Restorative treatment for chemically stressed hair; improves strength and elasticity.")));
+                            "Restorative treatment for chemically stressed hair; improves strength and elasticity."),
+                    seed("Blowout & Style", "Styling & Blowout", 55.0, 45, "Women",
+                            "Wash, volumizing blowout and finish with soft waves or sleek straight."),
+                    seed("Root Touch-Up & Gloss", "Color & Highlights", 95.0, 75, "Unisex",
+                            "Single-process root color matched to your shade, plus a shine gloss."),
+                    seed("Curl Defining Cut", "Texture & Curls", 95.0, 75, "Unisex",
+                            "Dry, curl-by-curl cut with hydrating wash and diffused definition."),
+                    seed("Beard Sculpt & Hot Towel", "Men's Grooming", 35.0, 30, "Men",
+                            "Beard shaping, straight-razor lines, hot towel and conditioning oil.")));
+            services.findAll().forEach(s -> {
+                if ("Signature Precision Haircut".equals(s.getName()) || "Balayage & Gloss".equals(s.getName())) {
+                    s.setPopular(true);
+                    s.setFeatured(true);
+                    services.save(s);
+                }
+            });
             log.info("Seeded the default service menu");
         }
+        // Starter services that still have no photo get a stock photo (staff can replace it any time).
+        services.findAll().forEach(s -> {
+            String photo = STARTER_PHOTOS.get(s.getName());
+            if ((s.getImageUrl() == null || s.getImageUrl().isBlank()) && photo != null && "ROLE_ADMIN".equals(s.getCreatedByRole())) {
+                s.setImageUrl(photo);
+                services.save(s);
+            }
+        });
     }
+
+    private static String stock(String id) {
+        return "https://images.unsplash.com/photo-" + id + "?auto=format&fit=crop&w=900&q=80";
+    }
+
+    private static final Map<String, String> STARTER_PHOTOS = Map.of(
+            "Signature Precision Haircut", stock("1560869713-7d0a29430803"),
+            "Scissor & Razor Fade", stock("1622286342621-4bd786c2447c"),
+            "Balayage & Gloss", stock("1522337360788-8b13dee7a37e"),
+            "Silk Press & Thermal Care", stock("1595476108010-b4d1f102b1b1"),
+            "Bond Repair Treatment", stock("1527799820374-dcf8d9d4a388"),
+            "Blowout & Style", stock("1562322140-8baeececf3df"),
+            "Root Touch-Up & Gloss", stock("1580618672591-eb180b1a973f"),
+            "Curl Defining Cut", stock("1519699047748-de8e457a634e"),
+            "Beard Sculpt & Hot Towel", stock("1503951914875-452162b0f3f1"));
 
     private static ServiceOffering seed(String name, String cat, double price, int minutes, String audience, String desc) {
         return ServiceOffering.builder().name(name).category(cat).price(price).durationMinutes(minutes)
@@ -208,12 +246,22 @@ public class CatalogService {
         s.setDiscountPrice(in.discountPrice() != null ? round2(in.discountPrice()) : null);
         s.setDurationMinutes(in.durationMinutes());
         s.setTargetAudience(in.targetAudience() != null ? in.targetAudience() : "Unisex");
-        s.setImageUrl(in.imageUrl());
+        s.setImageUrl(cleanImageUrl(in.imageUrl()));
         if (in.active() != null) s.setActive(in.active());
         if (in.popular() != null) s.setPopular(in.popular());
         if (in.featured() != null) s.setFeatured(in.featured());
         s.setTags(in.tags() != null ? String.join(",", in.tags()) : null);
         return serviceJson(services.save(s));
+    }
+
+    /** A photo must be one we host (/catalog/images/...) or a web address; never a phone's own file path. */
+    static String cleanImageUrl(String url) {
+        if (url == null || url.isBlank()) return null;
+        String u = url.trim();
+        if (u.startsWith("/catalog/images/") || u.startsWith("https://") || u.startsWith("http://")) {
+            return u.length() > 500 ? null : u;
+        }
+        throw new IllegalArgumentException("Upload the photo again; it was not saved on the server");
     }
 
     @Transactional
@@ -703,6 +751,13 @@ public class CatalogService {
         m.put("stylistName", s.getStylistName());
         m.put("createdByRole", s.getCreatedByRole());
         m.put("imageUrl", s.getImageUrl());
+        List<Object[]> rating = reviews.ratingOf(s.getId());
+        Object[] r = rating.isEmpty() ? new Object[]{null, 0L} : rating.get(0);
+        m.put("rating", r[0] == null ? null : Math.round(((Number) r[0]).doubleValue() * 10.0) / 10.0);
+        m.put("reviewCount", r[1] == null ? 0 : ((Number) r[1]).intValue());
+        if (s.getSalonId() != null) {
+            salons.findById(s.getSalonId()).ifPresent(sal -> m.put("salonName", sal.getName()));
+        }
         m.put("active", s.getActive());
         m.put("popular", s.getPopular());
         m.put("featured", s.getFeatured());

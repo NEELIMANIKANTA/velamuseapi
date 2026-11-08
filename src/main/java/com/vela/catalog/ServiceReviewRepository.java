@@ -9,4 +9,9 @@ public interface ServiceReviewRepository extends JpaRepository<ServiceReview, Lo
     List<ServiceReview> findByServiceIdOrderByCreatedAtDesc(Long serviceId);
 
     boolean existsByBookingId(String bookingId);
+
+    /** [average rating, number of reviews] for a service. */
+    @org.springframework.data.jpa.repository.Query(
+            "select avg(r.rating), count(r) from ServiceReview r where r.serviceId = :serviceId")
+    List<Object[]> ratingOf(@org.springframework.data.repository.query.Param("serviceId") Long serviceId);
 }
