@@ -47,6 +47,7 @@ public class CatalogService {
     private final UserRepository users;
     private final AccessRules access;
     private final SalonScheduleRepository schedules;
+    private final com.vela.leave.LeaveRequestRepository leaves;
     private final com.vela.repository.SalonChairSettingsRepository chairSettings;
 
     // ------------------------------------------------------------------ roles
@@ -418,9 +419,10 @@ public class CatalogService {
         List<Booking> salonDay = salon != null ? active(bookings.findBySalonIdAndBookingDate(salon, date)) : List.of();
         int chairs = chairsAt(salon);
         SalonSchedule.Hours hours = hoursFor(salon, date);
+        boolean stylistOnLeave = stylistOnLeave(stylist, date);
 
         List<Map<String, Object>> slots = new ArrayList<>();
-        if (hours != null) {
+        if (hours != null && !stylistOnLeave) {
             for (LocalTime t = hours.open(); !t.plusMinutes(s.getDurationMinutes()).isAfter(hours.close()); t = t.plusMinutes(SLOT_MINUTES)) {
                 LocalTime start = t;
                 LocalTime end = t.plusMinutes(s.getDurationMinutes());
@@ -442,6 +444,7 @@ public class CatalogService {
         out.put("open", hours != null ? hours.open().toString() : null);
         out.put("close", hours != null ? hours.close().toString() : null);
         out.put("closed", hours == null);
+        out.put("stylistOnLeave", stylistOnLeave);
         out.put("chairs", chairs);
         out.put("slots", slots);
         return out;
@@ -451,6 +454,12 @@ public class CatalogService {
     SalonSchedule.Hours hoursFor(Long salonId, LocalDate date) {
         String weekly = salonId == null ? null : schedules.findById(salonId).map(SalonSchedule::getWeeklyHours).orElse(null);
         return SalonSchedule.parse(weekly).get(date.getDayOfWeek());
+    }
+
+    /** Approved leave for this stylist covers the date. */
+    boolean stylistOnLeave(Long stylistId, LocalDate date) {
+        return stylistId != null && !leaves.overlapping(stylistId, date, date,
+                List.of(com.vela.leave.LeaveRequest.Status.APPROVED)).isEmpty();
     }
 
     /** Chairs the salon can book at the same time (set by the manager). */
@@ -537,6 +546,9 @@ public class CatalogService {
                 throw new IllegalArgumentException(st.getFullName() + " works at another salon");
             }
             stylistName = st.getFullName();
+            if (stylistOnLeave(stylistId, in.date())) {
+                throw new IllegalArgumentException(stylistName + " is on leave that day. Please pick another stylist or day.");
+            }
             boolean clash = bookings.findByStylistIdAndBookingDate(stylistId, in.date()).stream()
                     .filter(b -> b.getStatus() != Booking.Status.CANCELLED)
                     .anyMatch(b -> overlaps(start, end, b.getStartTime(), b.getStartTime().plusMinutes(b.getDurationMinutes())));
