@@ -40,6 +40,8 @@ public class AuthServiceImpl implements AuthService {
     private final JwtTokenProvider tokenProvider;
     private final UserDeviceService userDeviceService;
     private final GoogleIdTokenVerifier googleIdTokenVerifier;
+    private final com.vela.security.AppleIdTokenVerifier appleIdTokenVerifier;
+    private final com.vela.security.AppleSignInService appleSignInService;
 
     /** Roles anyone may pick when signing up. Managers and admins are created by an admin via POST /users. */
     private static final Set<Role> SELF_SIGNUP_ROLES = Set.of(Role.ROLE_CLIENT, Role.ROLE_STYLIST, Role.ROLE_STUDENT);
@@ -66,6 +68,9 @@ public class AuthServiceImpl implements AuthService {
         if (existingUser.getPasswordHash() == null || existingUser.getPasswordHash().isBlank()) {
             if ("GOOGLE".equalsIgnoreCase(existingUser.getAuthProvider())) {
                 throw new BadCredentialsException("This account was created with Google. Please tap 'Continue with Google' to sign in.");
+            }
+            if ("APPLE".equalsIgnoreCase(existingUser.getAuthProvider())) {
+                throw new BadCredentialsException("This account was created with Apple. Please tap 'Sign in with Apple'.");
             }
         }
 
@@ -105,22 +110,42 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public AuthResponse loginOAuth(OAuthLoginRequest request) {
-        // Never trust the email / id sent by the app: take them from a verified Google ID token.
-        if (!"GOOGLE".equalsIgnoreCase(request.getProvider())) {
-            throw new BadCredentialsException("Only Google sign-in is supported");
-        }
-        GoogleIdTokenVerifier.GoogleIdentity identity = googleIdTokenVerifier.verify(request.getIdToken());
-        request.setProvider("GOOGLE");
-        request.setProviderId(identity.subject());
-        request.setEmail(identity.email());
-        if (identity.name() != null && !identity.name().isBlank()) request.setFullName(identity.name());
-        if (identity.picture() != null && (request.getAvatarUrl() == null || request.getAvatarUrl().isBlank())) {
-            request.setAvatarUrl(identity.picture());
+        // Never trust the email / id sent by the app: take them from a verified Google or Apple token.
+        boolean apple = "APPLE".equalsIgnoreCase(request.getProvider());
+        if (apple) {
+            com.vela.security.AppleIdTokenVerifier.AppleIdentity identity = appleIdTokenVerifier.verify(request.getIdToken(), request.getNonce());
+            request.setProvider("APPLE");
+            request.setProviderId(identity.subject());
+            request.setEmail(identity.email());
+            request.setAvatarUrl(null);
+            // Apple shares the name only on the first sign-in; keep what the app sent, if anything.
+            String name = request.getFullName() == null ? "" : request.getFullName().trim();
+            request.setFullName(name.isEmpty() ? null : (name.length() > 120 ? name.substring(0, 120) : name));
+        } else if ("GOOGLE".equalsIgnoreCase(request.getProvider())) {
+            GoogleIdTokenVerifier.GoogleIdentity identity = googleIdTokenVerifier.verify(request.getIdToken());
+            request.setProvider("GOOGLE");
+            request.setProviderId(identity.subject());
+            request.setEmail(identity.email());
+            if (identity.name() != null && !identity.name().isBlank()) request.setFullName(identity.name());
+            if (identity.picture() != null && (request.getAvatarUrl() == null || request.getAvatarUrl().isBlank())) {
+                request.setAvatarUrl(identity.picture());
+            }
+        } else {
+            throw new BadCredentialsException("Sign in with Google or Apple, or use your email and password");
         }
 
         // Find existing user by provider and providerId, or by email
-        User user = userRepository.findByAuthProviderAndProviderId(request.getProvider(), request.getProviderId())
-                .or(() -> userRepository.findByEmail(request.getEmail()))
+        java.util.Optional<User> found = userRepository.findByAuthProviderAndProviderId(request.getProvider(), request.getProviderId());
+        if (found.isEmpty() && request.getEmail() != null) found = userRepository.findByEmail(request.getEmail());
+        if (found.isEmpty() && request.getEmail() == null) {
+            throw new BadCredentialsException("Apple didn't share an email for this sign-in. On your iPhone open Settings › "
+                    + "your name › Sign-In & Security › Sign in with Apple, choose Vela Muse, tap Stop Using, then try again.");
+        }
+        if (found.isPresent() && !found.get().isActive()) {
+            throw new BadCredentialsException("This account is turned off. Please contact your salon.");
+        }
+        if (request.getFullName() == null || request.getFullName().isBlank()) request.setFullName("Vela Muse client");
+        User user = found
                 .orElseGet(() -> {
                     // Create new user account via OAuth signup
                     Salon salon = null;
@@ -189,6 +214,15 @@ public class AuthServiceImpl implements AuthService {
                 updated = true;
             }
             if (updated) {
+                user = userRepository.save(user);
+            }
+        }
+
+        // Apple: keep a refresh token so the sign-in can be revoked if the account is deleted.
+        if (apple && request.getAuthorizationCode() != null) {
+            String refresh = appleSignInService.exchangeCode(request.getAuthorizationCode());
+            if (refresh != null) {
+                user.setAppleRefreshToken(refresh);
                 user = userRepository.save(user);
             }
         }

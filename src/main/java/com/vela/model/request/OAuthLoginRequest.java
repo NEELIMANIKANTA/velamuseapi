@@ -14,21 +14,22 @@ import java.util.Set;
 @Builder
 public class OAuthLoginRequest {
 
-    @NotBlank(message = "OAuth provider is required (e.g. GOOGLE)")
+    @NotBlank(message = "OAuth provider is required (GOOGLE or APPLE)")
     private String provider;
 
     /** Google ID token from the sign-in SDK. Required: the server verifies it and takes
      *  the email / provider id from the token, not from the fields below. */
     private String idToken;
 
-    @NotBlank(message = "Provider user ID is required")
     private String providerId;
 
-    @NotBlank(message = "Email is required")
     @Email(message = "Invalid email format")
     private String email;
 
-    @NotBlank(message = "Full name is required")
+    /** Apple only: the random string whose SHA-256 the app put in the sign-in request (replay protection). */
+    private String nonce;
+    /** Apple only: one-time code, swapped for a refresh token so it can be revoked on account deletion. */
+    private String authorizationCode;
     private String fullName;
 
     private String avatarUrl;

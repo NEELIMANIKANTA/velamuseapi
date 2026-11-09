@@ -134,6 +134,10 @@ public class User {
     @Column(name = "sms_consent_phone", length = 20)
     private String smsConsentPhone;
 
+    /** Sign in with Apple refresh token, kept only so it can be revoked when the account is deleted. */
+    @Column(name = "apple_refresh_token", length = 512)
+    private String appleRefreshToken;
+
     /** Set when the person deleted their account; the row stays only as an anonymous placeholder. */
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;

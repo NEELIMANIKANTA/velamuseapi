@@ -61,6 +61,7 @@ public class AccountService {
     private final NotificationRepository notifications;
     private final com.vela.notify.PushTokenRepository pushTokens;
     private final AuditLogService audit;
+    private final com.vela.security.AppleSignInService appleSignIn;
     private final JsonMapper json;
 
     // ------------------------------------------------------------------ text messages
@@ -332,6 +333,14 @@ public class AccountService {
         notifications.deleteForUser(userId);
         pushTokens.deleteForUser(userId);
         devices.deleteAll(devices.findByUserOrderByLastLoginAtDesc(u));
+
+        // Sign in with Apple: revoke this app's access (App Store guideline 5.1.1(v)).
+        if (u.getAppleRefreshToken() != null) {
+            if (!appleSignIn.revoke(u.getAppleRefreshToken())) {
+                log.warn("Apple sign-in for account {} could not be revoked (key not set or Apple refused)", userId);
+            }
+            u.setAppleRefreshToken(null);
+        }
 
         // The anonymous placeholder.
         u.setEmail("deleted-" + userId + "@" + DELETED_DOMAIN);
