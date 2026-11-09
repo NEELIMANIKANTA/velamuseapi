@@ -37,3 +37,6 @@ secrets.properties
 
 ### Local academy videos (development) ###
 video-store/
+
+# Flutter web build (scripts/build-web-app.sh)
+src/main/resources/static/app/

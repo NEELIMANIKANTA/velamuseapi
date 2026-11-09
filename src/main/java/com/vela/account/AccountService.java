@@ -59,6 +59,7 @@ public class AccountService {
     private final VideoAssetRepository videos;
     private final VideoStore videoStore;
     private final NotificationRepository notifications;
+    private final com.vela.notify.PushTokenRepository pushTokens;
     private final AuditLogService audit;
     private final JsonMapper json;
 
@@ -329,6 +330,7 @@ public class AccountService {
         }
         assignments.deleteAll(assignments.findByStudentUserIdOrderByCreatedAtDesc(userId));
         notifications.deleteForUser(userId);
+        pushTokens.deleteForUser(userId);
         devices.deleteAll(devices.findByUserOrderByLastLoginAtDesc(u));
 
         // The anonymous placeholder.

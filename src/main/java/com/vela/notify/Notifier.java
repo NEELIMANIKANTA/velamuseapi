@@ -29,6 +29,8 @@ public class Notifier {
     private final NotificationRepository inbox;
     private final UserRepository users;
     private final SmsSender sms;
+    private final PushSender push;
+    private final PushTokenRepository pushTokens;
 
     /** Inbox only. Never fails the caller's work: a broken notification is logged and skipped. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -37,6 +39,7 @@ public class Notifier {
         try {
             inbox.save(Notification.builder().userId(userId).kind(kind)
                     .title(cut(title, 120)).body(cut(body, 500)).link(link).build());
+            pushToPhones(userId, kind, title, body, link);
         } catch (RuntimeException e) {
             log.warn("Could not store a {} notification: {}", kind, e.getClass().getSimpleName());
         }
@@ -51,6 +54,39 @@ public class Notifier {
         String to = textableNumber(u, text);
         if (to == null) return false;
         return sms.send(to, TEXT_PREFIX + (smsBody != null ? smsBody : body) + TEXT_SUFFIX);
+    }
+
+    /** The same message as a phone notification on every phone the person is signed in on. */
+    private void pushToPhones(Long userId, String kind, String title, String body, String link) {
+        if (!push.enabled()) return;
+        List<String> tokens = pushTokens.findByUserId(userId).stream().map(PushToken::getToken).toList();
+        if (tokens.isEmpty()) return;
+        int badge = (int) Math.min(99, inbox.countByUserIdAndReadAtIsNull(userId));
+        push.send(tokens, cut(title, 120), cut(body, 240), Map.of("kind", kind, "link", link == null ? "" : link), badge,
+                bad -> {
+                    try {
+                        pushTokens.deleteById(bad);
+                    } catch (RuntimeException ignored) {
+                    }
+                });
+    }
+
+    // ------------------------------------------------------------------ phones (push tokens)
+
+    @Transactional
+    public void registerPhone(Long userId, String token, String platform) {
+        if (token == null || token.isBlank() || token.length() > 255) throw new IllegalArgumentException("Invalid notification token");
+        String p = "IOS".equalsIgnoreCase(platform) ? "IOS" : "ANDROID";
+        PushToken t = pushTokens.findById(token.trim()).orElseGet(() -> PushToken.builder().token(token.trim()).build());
+        t.setUserId(userId); // a phone signed in to another account now belongs to this one
+        t.setPlatform(p);
+        pushTokens.save(t);
+    }
+
+    @Transactional
+    public void unregisterPhone(Long userId, String token) {
+        if (token == null) return;
+        pushTokens.findById(token.trim()).filter(t -> Objects.equals(t.getUserId(), userId)).ifPresent(pushTokens::delete);
     }
 
     /** The number to text, or null when this person hasn't agreed to this kind of text for their current number. */

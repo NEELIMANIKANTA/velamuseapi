@@ -48,6 +48,10 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/auth/**").permitAll()
                         .requestMatchers("/api/v1/public/**").permitAll()
+                        // Public website, its assets and the Flutter web app (it signs in through the API).
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/privacy", "/privacy-policy", "/terms",
+                                "/terms-of-service", "/support", "/delete-account", "/robots.txt", "/favicon.ico",
+                                "/site/**", "/app", "/app/**").permitAll()
                         // Version check must work before login; changing versions is admin-only.
                         .requestMatchers(HttpMethod.GET, "/api/v1/app/**").permitAll()
                         // Public files are served openly; private files are checked in StorageService.

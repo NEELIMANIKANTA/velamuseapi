@@ -193,6 +193,39 @@ public class CatalogService {
         categories.delete(c);
     }
 
+    // ------------------------------------------------------------------ public (no sign-in): website and guest browsing
+
+    /**
+     * Active services as anyone may see them (like a salon's printed menu): no ids of people,
+     * no inactive items. With a salon, that salon's menu plus services offered everywhere.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> publicServices(Long salonId) {
+        List<ServiceOffering> list = salonId == null
+                ? services.findAllByOrderByCategoryAscNameAsc()
+                : services.findBySalonIdOrSalonIdIsNullOrderByCategoryAscNameAsc(salonId);
+        return list.stream().filter(s -> Boolean.TRUE.equals(s.getActive())).map(s -> {
+            Map<String, Object> m = serviceJson(s);
+            m.remove("stylistId");
+            m.remove("createdByRole");
+            m.remove("createdAt");
+            return m;
+        }).toList();
+    }
+
+    /** Active salons with today's hours, nearest first when a location is given. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> publicSalons(Double lat, Double lng) {
+        return salonsInternal(lat, lng);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> publicCategories() {
+        return categories.findAll().stream().filter(c -> !Boolean.FALSE.equals(c.getActive()))
+                .sorted(Comparator.comparing(c -> c.getDisplayOrder() == null ? 999 : c.getDisplayOrder()))
+                .map(this::categoryJson).toList();
+    }
+
     // ------------------------------------------------------------------ services (menu)
 
     @Transactional(readOnly = true)
@@ -302,6 +335,10 @@ public class CatalogService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> salons(Double lat, Double lng) {
         access.current();
+        return salonsInternal(lat, lng);
+    }
+
+    private List<Map<String, Object>> salonsInternal(Double lat, Double lng) {
         boolean located = lat != null && lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
         List<Map<String, Object>> out = new ArrayList<>();
         for (Salon s : salons.findByActive(true)) {

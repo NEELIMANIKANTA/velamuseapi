@@ -35,6 +35,22 @@ public class NotificationController {
         return ResponseEntity.ok(ApiResponse.ok("ok", "Marked as read"));
     }
 
+    public record PushTokenRequest(String token, String platform) {}
+
+    /** The app registers its Firebase token after sign-in (and when Firebase rotates it). */
+    @PostMapping("/push-token")
+    public ResponseEntity<ApiResponse<String>> registerPhone(@RequestBody PushTokenRequest r) {
+        notifier.registerPhone(access.current().getUserId(), r.token(), r.platform());
+        return ResponseEntity.ok(ApiResponse.ok("ok", "Notifications on for this phone"));
+    }
+
+    /** Sign-out: stop notifications to this phone. */
+    @PostMapping("/push-token/remove")
+    public ResponseEntity<ApiResponse<String>> unregisterPhone(@RequestBody PushTokenRequest r) {
+        notifier.unregisterPhone(access.current().getUserId(), r.token());
+        return ResponseEntity.ok(ApiResponse.ok("ok", "Notifications off for this phone"));
+    }
+
     @PostMapping("/read-all")
     public ResponseEntity<ApiResponse<String>> readAll() {
         notifier.markAllRead(access.current().getUserId());
