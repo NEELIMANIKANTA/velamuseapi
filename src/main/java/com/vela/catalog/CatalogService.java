@@ -49,6 +49,13 @@ public class CatalogService {
     private final SalonScheduleRepository schedules;
     private final com.vela.leave.LeaveRequestRepository leaves;
     private final com.vela.repository.SalonChairSettingsRepository chairSettings;
+    private final WaitlistRepository waitlist;
+    private final com.vela.notify.Notifier notifier;
+
+    /** Default hours before a visit inside which a client cancellation counts as late. */
+    static final int DEFAULT_CANCEL_WINDOW_HOURS = 24;
+    /** Open waitlist spots one client can hold at a time. */
+    static final int MAX_WAITLIST_PER_CLIENT = 5;
 
     // ------------------------------------------------------------------ roles
 
@@ -68,7 +75,7 @@ public class CatalogService {
         return isAdmin(p) || isManager(p) || isStylist(p);
     }
 
-    private ZoneId zoneOf(Long salonId) {
+    ZoneId zoneOf(Long salonId) {
         Salon s = salonId != null ? salons.findById(salonId).orElse(null) : null;
         return ZoneId.of(UsTimeZones.orDefault(s != null ? s.getTimeZone() : null));
     }
@@ -201,7 +208,8 @@ public class CatalogService {
 
     public record ServiceInput(String name, String category, String description, Double price, Double discountPrice,
                                Integer durationMinutes, String targetAudience, Long salonId, Boolean personal,
-                               String imageUrl, Boolean active, Boolean popular, Boolean featured, List<String> tags) {}
+                               String imageUrl, Boolean active, Boolean popular, Boolean featured, List<String> tags,
+                               Integer rebookWeeks) {}
 
     @Transactional
     public Map<String, Object> saveService(Long id, ServiceInput in) {
@@ -251,6 +259,10 @@ public class CatalogService {
         if (in.popular() != null) s.setPopular(in.popular());
         if (in.featured() != null) s.setFeatured(in.featured());
         s.setTags(in.tags() != null ? String.join(",", in.tags()) : null);
+        if (in.rebookWeeks() != null) {
+            if (in.rebookWeeks() < 0 || in.rebookWeeks() > 52) throw new IllegalArgumentException("Rebook reminder must be 1 to 52 weeks (or off)");
+            s.setRebookWeeks(in.rebookWeeks() == 0 ? null : in.rebookWeeks());
+        }
         return serviceJson(services.save(s));
     }
 
@@ -358,6 +370,7 @@ public class CatalogService {
         out.put("hours", days);
         out.put("chairs", chairsAt(id));
         out.put("studentDailyLimit", studentDailyLimit(id));
+        out.put("cancelWindowHours", cancelWindowHours(id));
         out.put("updatedByName", sch != null ? sch.getUpdatedByName() : null);
         out.put("updatedAt", sch != null ? sch.getUpdatedAt() : null);
         return out;
@@ -369,7 +382,15 @@ public class CatalogService {
                 .orElse(SalonSchedule.DEFAULT_STUDENT_DAILY_LIMIT);
     }
 
-    public record ScheduleInput(List<Map<String, Object>> hours, Integer chairs, Integer studentDailyLimit) {}
+    /** Hours before a visit inside which a client cancellation counts as late (manager's setting). */
+    public int cancelWindowHours(Long salonId) {
+        if (salonId == null) return DEFAULT_CANCEL_WINDOW_HOURS;
+        return schedules.findById(salonId).map(SalonSchedule::getCancelWindowHours)
+                .orElse(DEFAULT_CANCEL_WINDOW_HOURS);
+    }
+
+    public record ScheduleInput(List<Map<String, Object>> hours, Integer chairs, Integer studentDailyLimit,
+                                Integer cancelWindowHours) {}
 
     /** Manager of that salon, or an admin, sets hours / chairs / student limit. */
     @Transactional
@@ -417,6 +438,12 @@ public class CatalogService {
             }
             sch.setStudentDailyLimit(in.studentDailyLimit());
         }
+        if (in.cancelWindowHours() != null) {
+            if (in.cancelWindowHours() < 0 || in.cancelWindowHours() > 72) {
+                throw new IllegalArgumentException("Cancellation window must be 0 to 72 hours");
+            }
+            sch.setCancelWindowHours(in.cancelWindowHours());
+        }
         if (in.chairs() != null) {
             if (in.chairs() < 1 || in.chairs() > MAX_CHAIRS) {
                 throw new IllegalArgumentException("Chairs must be between 1 and " + MAX_CHAIRS);
@@ -460,6 +487,32 @@ public class CatalogService {
         UserPrincipal p = access.current();
         ServiceOffering s = services.findById(serviceId).orElseThrow(() -> new IllegalArgumentException("Service not found"));
         Long salon = salonId != null ? salonId : (s.getSalonId() != null ? s.getSalonId() : p.getSalonId());
+        Map<String, Object> out = slotsFor(s, date, stylistId, salon);
+        out.put("waitlistOpen", p.getUserId() != null && !isStaff(p) && salon != null
+                && !date.isBefore(LocalDate.now(zoneOf(salon)))
+                && !Boolean.TRUE.equals(out.get("closed")) && !Boolean.TRUE.equals(out.get("stylistOnLeave"))
+                && fullDay(out));
+        return out;
+    }
+
+    /** Every time still ahead is taken (and there were times ahead). */
+    static boolean fullDay(Map<String, Object> slotsResult) {
+        List<?> ahead = ((List<?>) slotsResult.get("slots")).stream()
+                .filter(m -> !Boolean.TRUE.equals(((Map<?, ?>) m).get("past"))).toList();
+        return !ahead.isEmpty() && ahead.stream().noneMatch(m -> Boolean.TRUE.equals(((Map<?, ?>) m).get("available")));
+    }
+
+    /** First free time in a slots result, or null. */
+    static String firstFree(Map<String, Object> slotsResult) {
+        return ((List<?>) slotsResult.get("slots")).stream()
+                .map(m -> (Map<?, ?>) m)
+                .filter(m -> Boolean.TRUE.equals(m.get("available")))
+                .map(m -> String.valueOf(m.get("time")))
+                .findFirst().orElse(null);
+    }
+
+    /** Times on a date for a service (and stylist), with what's free. Needs no signed-in user (used by jobs too). */
+    Map<String, Object> slotsFor(ServiceOffering s, LocalDate date, Long stylistId, Long salon) {
         ZoneId zone = zoneOf(salon);
         LocalDateTime now = LocalDateTime.now(zone);
         Long stylist = s.getStylistId() != null ? s.getStylistId() : stylistId;
@@ -471,9 +524,13 @@ public class CatalogService {
 
         List<Map<String, Object>> slots = new ArrayList<>();
         if (hours != null && !stylistOnLeave) {
-            for (LocalTime t = hours.open(); !t.plusMinutes(s.getDurationMinutes()).isAfter(hours.close()); t = t.plusMinutes(SLOT_MINUTES)) {
-                LocalTime start = t;
-                LocalTime end = t.plusMinutes(s.getDurationMinutes());
+            // Count in minutes of the day: LocalTime wraps at midnight, so a late closing time
+            // (e.g. 23:30) used to make this loop run forever.
+            int openMin = hours.open().toSecondOfDay() / 60;
+            int closeMin = hours.close().toSecondOfDay() / 60;
+            for (int min = openMin; min + s.getDurationMinutes() <= closeMin; min += SLOT_MINUTES) {
+                LocalTime start = LocalTime.ofSecondOfDay(min * 60L);
+                LocalTime end = start.plusMinutes(s.getDurationMinutes());
                 boolean past = LocalDateTime.of(date, start).isBefore(now);
                 boolean clash = taken.stream().filter(b -> b.getStatus() != Booking.Status.CANCELLED)
                         .anyMatch(b -> overlaps(start, end, b.getStartTime(), b.getStartTime().plusMinutes(b.getDurationMinutes())));
@@ -481,6 +538,7 @@ public class CatalogService {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("time", start.toString());
                 m.put("available", !past && !clash && used < chairs);
+                m.put("past", past);
                 m.put("chairsFree", Math.max(0, chairs - used));
                 slots.add(m);
             }
@@ -569,7 +627,9 @@ public class CatalogService {
         Long salonId = s.getSalonId() != null ? s.getSalonId() : (in.salonId() != null ? in.salonId() : p.getSalonId());
         SalonSchedule.Hours hours = hoursFor(salonId, in.date());
         if (hours == null) throw new IllegalArgumentException("The salon is closed that day");
-        if (start.isBefore(hours.open()) || end.isAfter(hours.close())) {
+        // Minutes of the day, so a visit running past midnight can't wrap around and look valid.
+        if (start.isBefore(hours.open())
+                || start.toSecondOfDay() / 60 + s.getDurationMinutes() > hours.close().toSecondOfDay() / 60) {
             throw new IllegalArgumentException("The salon is open " + hours.open() + " to " + hours.close() + " that day");
         }
         boolean staff = isStaff(p);
@@ -638,7 +698,38 @@ public class CatalogService {
                 .bookingDate(in.date()).startTime(start)
                 .notes(in.notes() != null && in.notes().length() > 500 ? in.notes().substring(0, 500) : in.notes())
                 .createdByUserId(p.getUserId()).build());
+
+        String when = whenText(b);
+        if (clientId != null) {
+            // A waitlist spot for this service and day is now fulfilled.
+            waitlist.findByClientUserIdAndServiceIdAndDateAndStatusIn(clientId, s.getId(), in.date(),
+                    List.of(WaitlistEntry.Status.WAITING, WaitlistEntry.Status.OFFERED)).forEach(w -> {
+                w.setStatus(WaitlistEntry.Status.BOOKED);
+                waitlist.save(w);
+            });
+            notifier.inbox(clientId, "BOOKING", "Booking confirmed",
+                    s.getName() + " at " + nz(b.getSalonName(), "the salon") + ", " + when + ".", "bookings");
+        }
+        if (stylistId != null && !Objects.equals(stylistId, p.getUserId())) {
+            notifier.inbox(stylistId, "BOOKING", "New booking",
+                    clientName + " booked " + s.getName() + " for " + when + ".", "calendar");
+        }
         return bookingJson(b);
+    }
+
+    /** "Tue, Nov 10 at 2:00 PM" (salon's local time). */
+    static String whenText(Booking b) {
+        return whenText(b.getBookingDate(), b.getStartTime());
+    }
+
+    static String whenText(LocalDate date, LocalTime time) {
+        String day = date.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, Locale.US)
+                + ", " + date.getMonth().getDisplayName(java.time.format.TextStyle.SHORT, Locale.US) + " " + date.getDayOfMonth();
+        return time == null ? day : day + " at " + time.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", Locale.US));
+    }
+
+    private static String nz(String v, String fallback) {
+        return v == null || v.isBlank() ? fallback : v;
     }
 
     @Transactional(readOnly = true)
@@ -663,26 +754,237 @@ public class CatalogService {
         } else {
             list = bookings.findBySalonIdAndBookingDateBetweenOrderByBookingDateAscStartTimeAsc(p.getSalonId(), f, t);
         }
+        Map<Long, long[]> history = new HashMap<>();
         return list.stream()
                 .filter(b -> !mineOnly || Objects.equals(b.getStylistId(), p.getUserId()))
-                .map(this::bookingJson).toList();
+                .map(b -> {
+                    Map<String, Object> m = bookingJson(b);
+                    // Staff see the client's record: past no-shows and late cancellations.
+                    if (b.getClientUserId() != null) {
+                        long[] h = history.computeIfAbsent(b.getClientUserId(), id -> new long[]{
+                                bookings.countByClientUserIdAndNoShowTrue(id), bookings.countByClientUserIdAndLateCancelTrue(id)});
+                        m.put("clientNoShows", h[0]);
+                        m.put("clientLateCancels", h[1]);
+                    }
+                    return m;
+                }).toList();
     }
 
     @Transactional
     public Map<String, Object> setStatus(String bookingId, Booking.Status status) {
+        return setStatus(bookingId, status, false);
+    }
+
+    /**
+     * Change a booking's status. A client cancelling inside the salon's cancellation window is marked
+     * as a late cancellation (not when they are moving the visit to a new time: {@code reschedule}).
+     */
+    @Transactional
+    public Map<String, Object> setStatus(String bookingId, Booking.Status status, boolean reschedule) {
         UserPrincipal p = access.current();
         Booking b = bookings.findById(bookingId).orElseThrow(() -> new IllegalArgumentException("Booking not found"));
         boolean ownClient = Objects.equals(b.getClientUserId(), p.getUserId());
         boolean salonStaff = isAdmin(p) || ((isManager(p) || isStylist(p)) && Objects.equals(b.getSalonId(), p.getSalonId()));
+        Booking.Status before = b.getStatus();
         if (status == Booking.Status.CANCELLED) {
             if (!ownClient && !salonStaff) throw new AccessDeniedException("You can't cancel this booking");
-            if (b.getStatus() == Booking.Status.COMPLETED) throw new IllegalArgumentException("A completed visit can't be cancelled");
+            if (before == Booking.Status.COMPLETED) throw new IllegalArgumentException("A completed visit can't be cancelled");
+            if (before == Booking.Status.CANCELLED) return bookingJson(b);
+            b.setCancelledAt(LocalDateTime.now());
+            b.setCancelledByUserId(p.getUserId());
+            if (ownClient && !salonStaff && !reschedule && insideCancelWindow(b)) b.setLateCancel(true);
         } else {
             if (!salonStaff) throw new AccessDeniedException("Only salon staff can update a booking");
-            if (b.getStatus() == Booking.Status.CANCELLED) throw new IllegalArgumentException("This booking was cancelled");
+            if (before == Booking.Status.CANCELLED) throw new IllegalArgumentException("This booking was cancelled");
         }
         b.setStatus(status);
+        Booking saved = bookings.save(b);
+
+        String when = whenText(saved);
+        if (status == Booking.Status.CANCELLED) {
+            if (ownClient && saved.getStylistId() != null && !Objects.equals(saved.getStylistId(), p.getUserId())) {
+                notifier.inbox(saved.getStylistId(), "BOOKING", reschedule ? "Visit moved" : "Booking cancelled",
+                        saved.getClientName() + (reschedule ? " moved " : " cancelled ") + saved.getServiceName()
+                                + " on " + when + (saved.isLateCancel() ? " (late cancellation)." : "."), "calendar");
+            }
+            if (!ownClient && saved.getClientUserId() != null) {
+                notifier.send(saved.getClientUserId(), "BOOKING", "Your visit was cancelled",
+                        "The salon cancelled your " + saved.getServiceName() + " on " + when + ". Open Bookings to pick a new time.",
+                        "bookings", com.vela.notify.Notifier.Text.REMINDER,
+                        nz(saved.getSalonName(), "The salon") + " cancelled your " + saved.getServiceName() + " on " + when
+                                + ". Open the app to pick a new time.");
+            }
+            offerOpening(saved);
+        } else if (status == Booking.Status.COMPLETED && before != Booking.Status.COMPLETED && saved.getClientUserId() != null) {
+            notifier.inbox(saved.getClientUserId(), "BOOKING", "Thanks for visiting",
+                    "How was your " + saved.getServiceName() + "? Rate your visit in Bookings.", "bookings");
+        }
+        return bookingJson(saved);
+    }
+
+    /** True when the visit starts within the salon's cancellation window from now. */
+    boolean insideCancelWindow(Booking b) {
+        int hours = cancelWindowHours(b.getSalonId());
+        if (hours <= 0) return false;
+        ZonedDateTime start = ZonedDateTime.of(b.getBookingDate(), b.getStartTime(), zoneOf(b.getSalonId()));
+        return Duration.between(ZonedDateTime.now(start.getZone()), start).toMinutes() < hours * 60L;
+    }
+
+    /**
+     * Staff mark that the client didn't come (after the start time), or undo that the same day.
+     * A no-show frees nothing (the time has passed), so the waitlist is not told.
+     */
+    @Transactional
+    public Map<String, Object> markNoShow(String bookingId, boolean noShow) {
+        UserPrincipal p = access.current();
+        Booking b = bookings.findById(bookingId).orElseThrow(() -> new IllegalArgumentException("Booking not found"));
+        boolean salonStaff = isAdmin(p) || ((isManager(p) || isStylist(p)) && Objects.equals(b.getSalonId(), p.getSalonId()));
+        if (!salonStaff) throw new AccessDeniedException("Only salon staff can mark a no-show");
+        ZoneId zone = zoneOf(b.getSalonId());
+        LocalDateTime now = LocalDateTime.now(zone);
+        if (noShow) {
+            if (b.getStatus() != Booking.Status.CONFIRMED) {
+                throw new IllegalArgumentException("Only a confirmed visit that hasn't started can be a no-show");
+            }
+            if (LocalDateTime.of(b.getBookingDate(), b.getStartTime()).isAfter(now)) {
+                throw new IllegalArgumentException("You can mark a no-show once the visit's start time has passed");
+            }
+            b.setStatus(Booking.Status.CANCELLED);
+            b.setNoShow(true);
+            b.setCancelledAt(LocalDateTime.now());
+            b.setCancelledByUserId(p.getUserId());
+            Booking saved = bookings.save(b);
+            if (saved.getClientUserId() != null) {
+                notifier.inbox(saved.getClientUserId(), "BOOKING", "We missed you",
+                        "You were booked for " + saved.getServiceName() + " on " + whenText(saved)
+                                + ". Book a new time whenever suits you.", "book");
+            }
+            return bookingJson(saved);
+        }
+        if (!b.isNoShow()) throw new IllegalArgumentException("This visit isn't marked as a no-show");
+        if (!b.getBookingDate().equals(now.toLocalDate())) {
+            throw new IllegalArgumentException("A no-show can only be undone on the day of the visit");
+        }
+        b.setNoShow(false);
+        b.setStatus(Booking.Status.CONFIRMED);
+        b.setCancelledAt(null);
+        b.setCancelledByUserId(null);
         return bookingJson(bookings.save(b));
+    }
+
+    // ------------------------------------------------------------------ waitlist
+
+    public record WaitlistInput(Long serviceId, LocalDate date, Long stylistId, Long salonId) {}
+
+    /** A client joins the waitlist for a full day. */
+    @Transactional
+    public Map<String, Object> joinWaitlist(WaitlistInput in) {
+        UserPrincipal p = access.current();
+        if (isStaff(p)) throw new AccessDeniedException("The waitlist is for clients booking their own visits");
+        if (in.serviceId() == null || in.date() == null) throw new IllegalArgumentException("Pick a service and a day");
+        ServiceOffering s = services.findById(in.serviceId()).orElseThrow(() -> new IllegalArgumentException("Service not found"));
+        Long salonId = s.getSalonId() != null ? s.getSalonId() : in.salonId();
+        if (salonId == null) throw new IllegalArgumentException("Pick a salon");
+        Salon salon = salons.findById(salonId).orElseThrow(() -> new IllegalArgumentException("Salon not found"));
+        if (in.date().isBefore(LocalDate.now(zoneOf(salonId)))) throw new IllegalArgumentException("That day has already passed");
+        if (in.date().isAfter(LocalDate.now(zoneOf(salonId)).plusDays(90))) {
+            throw new IllegalArgumentException("You can join the waitlist up to 90 days ahead");
+        }
+        Long stylistId = s.getStylistId() != null ? s.getStylistId() : in.stylistId();
+        List<WaitlistEntry.Status> open = List.of(WaitlistEntry.Status.WAITING, WaitlistEntry.Status.OFFERED);
+        boolean already = waitlist.findByClientUserIdAndServiceIdAndDateAndStatusIn(p.getUserId(), s.getId(), in.date(), open)
+                .stream().anyMatch(w -> Objects.equals(w.getStylistId(), stylistId));
+        if (already) throw new IllegalArgumentException("You're already on the waitlist for that day");
+        if (waitlist.countByClientUserIdAndStatusInAndDateGreaterThanEqual(p.getUserId(), open, LocalDate.now(zoneOf(salonId)))
+                >= MAX_WAITLIST_PER_CLIENT) {
+            throw new IllegalArgumentException("You can be on " + MAX_WAITLIST_PER_CLIENT + " waitlists at a time. Leave one first.");
+        }
+        Map<String, Object> slots = slotsFor(s, in.date(), stylistId, salonId);
+        if (firstFree(slots) != null) throw new IllegalArgumentException("There are free times that day. Pick one to book.");
+        String stylistName = stylistId == null ? null : users.findById(stylistId).map(User::getFullName).orElse(null);
+        User me = users.findById(p.getUserId()).orElseThrow();
+        WaitlistEntry w = waitlist.save(WaitlistEntry.builder()
+                .clientUserId(me.getUserId()).clientName(me.getFullName())
+                .salonId(salonId).salonName(salon.getName())
+                .serviceId(s.getId()).serviceName(s.getName())
+                .stylistId(stylistId).stylistName(stylistName)
+                .date(in.date()).build());
+        return waitlistJson(w);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> myWaitlist() {
+        UserPrincipal p = access.current();
+        return waitlist.findByClientUserIdOrderByDateAscCreatedAtAsc(p.getUserId()).stream()
+                .filter(WaitlistEntry::isOpen).map(this::waitlistJson).toList();
+    }
+
+    @Transactional
+    public Map<String, Object> leaveWaitlist(Long id) {
+        UserPrincipal p = access.current();
+        WaitlistEntry w = waitlist.findById(id).orElseThrow(() -> new IllegalArgumentException("Waitlist spot not found"));
+        if (!Objects.equals(w.getClientUserId(), p.getUserId())) throw new AccessDeniedException("This isn't your waitlist spot");
+        w.setStatus(WaitlistEntry.Status.LEFT);
+        return waitlistJson(waitlist.save(w));
+    }
+
+    /** Staff: who is waiting at their salon on a day. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> salonWaitlist(LocalDate date, Long salonId) {
+        UserPrincipal p = access.current();
+        if (!isStaff(p)) throw new AccessDeniedException("Only salon staff can see the waitlist");
+        Long salon = isAdmin(p) && salonId != null ? salonId : p.getSalonId();
+        if (salon == null) return List.of();
+        LocalDate d = date != null ? date : LocalDate.now(zoneOf(salon));
+        return waitlist.findBySalonIdAndDateAndStatusInOrderByCreatedAtAsc(salon, d,
+                List.of(WaitlistEntry.Status.WAITING, WaitlistEntry.Status.OFFERED)).stream().map(this::waitlistJson).toList();
+    }
+
+    /**
+     * A booking was cancelled: tell the people waiting for that day whose service now fits.
+     * Everyone who fits is told (first to book gets it); someone told in the last 30 minutes isn't told again.
+     */
+    void offerOpening(Booking cancelled) {
+        if (cancelled.getSalonId() == null) return;
+        ZoneId zone = zoneOf(cancelled.getSalonId());
+        if (cancelled.getBookingDate().isBefore(LocalDate.now(zone))) return;
+        List<WaitlistEntry> waiting = waitlist.findBySalonIdAndDateAndStatusInOrderByCreatedAtAsc(cancelled.getSalonId(),
+                cancelled.getBookingDate(), List.of(WaitlistEntry.Status.WAITING, WaitlistEntry.Status.OFFERED));
+        for (WaitlistEntry w : waiting) {
+            if (w.getOfferedAt() != null && w.getOfferedAt().isAfter(LocalDateTime.now().minusMinutes(30))) continue;
+            ServiceOffering s = services.findById(w.getServiceId()).orElse(null);
+            if (s == null || !Boolean.TRUE.equals(s.getActive())) continue;
+            String free = firstFree(slotsFor(s, w.getDate(), w.getStylistId(), w.getSalonId()));
+            if (free == null) continue;
+            w.setStatus(WaitlistEntry.Status.OFFERED);
+            w.setOfferedAt(LocalDateTime.now());
+            w.setOfferedTime(free);
+            waitlist.save(w);
+            String when = whenText(w.getDate(), LocalTime.parse(free));
+            notifier.send(w.getClientUserId(), "WAITLIST", "A time opened up",
+                    w.getServiceName() + " at " + nz(w.getSalonName(), "the salon") + ": " + when
+                            + " is free now. Book it before someone else does.", "book",
+                    com.vela.notify.Notifier.Text.REMINDER,
+                    "A time opened up for " + w.getServiceName() + ": " + when + ". Open the app to book it.");
+        }
+    }
+
+    private Map<String, Object> waitlistJson(WaitlistEntry w) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", w.getId());
+        m.put("serviceId", w.getServiceId());
+        m.put("serviceName", w.getServiceName());
+        m.put("salonId", w.getSalonId());
+        m.put("salonName", w.getSalonName());
+        m.put("stylistId", w.getStylistId());
+        m.put("stylistName", w.getStylistName());
+        m.put("clientName", w.getClientName());
+        m.put("date", w.getDate().toString());
+        m.put("status", w.getStatus());
+        m.put("offeredTime", w.getOfferedTime());
+        m.put("offeredAt", w.getOfferedAt());
+        m.put("createdAt", w.getCreatedAt());
+        return m;
     }
 
     // ------------------------------------------------------------------ reviews
@@ -751,6 +1053,7 @@ public class CatalogService {
         m.put("stylistName", s.getStylistName());
         m.put("createdByRole", s.getCreatedByRole());
         m.put("imageUrl", s.getImageUrl());
+        m.put("rebookWeeks", s.getRebookWeeks());
         List<Object[]> rating = reviews.ratingOf(s.getId());
         Object[] r = rating.isEmpty() ? new Object[]{null, 0L} : rating.get(0);
         m.put("rating", r[0] == null ? null : Math.round(((Number) r[0]).doubleValue() * 10.0) / 10.0);
@@ -788,6 +1091,13 @@ public class CatalogService {
         m.put("startsAt", ZonedDateTime.of(b.getBookingDate(), b.getStartTime(), zone).toInstant().toString());
         m.put("notes", b.getNotes());
         m.put("status", b.getStatus());
+        m.put("noShow", b.isNoShow());
+        m.put("lateCancel", b.isLateCancel());
+        m.put("cancelledAt", b.getCancelledAt());
+        int window = cancelWindowHours(b.getSalonId());
+        m.put("cancelWindowHours", window);
+        // Cancelling right now would count as late (shown to the client before they confirm).
+        m.put("lateCancelNow", b.getStatus() == Booking.Status.CONFIRMED && insideCancelWindow(b));
         m.put("reviewed", reviews.existsByBookingId(b.getId()));
         m.put("createdAt", b.getCreatedAt());
         return m;

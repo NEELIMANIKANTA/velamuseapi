@@ -16,6 +16,7 @@ import java.time.LocalDateTime;
 import java.util.TimeZone;
 
 @SpringBootApplication
+@org.springframework.scheduling.annotation.EnableScheduling
 public class VelamuseApplication {
 
 	/** All timestamps are stored and sent in UTC; the app shows them in the viewer's US time zone. */

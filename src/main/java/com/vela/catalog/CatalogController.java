@@ -114,7 +114,10 @@ public class CatalogController {
 
     // ---- bookings
 
-    public record StatusRequest(Booking.Status status) {}
+    /** reschedule: the client is moving this visit to a new time (not counted as a late cancellation). */
+    public record StatusRequest(Booking.Status status, Boolean reschedule) {}
+
+    public record NoShowRequest(Boolean noShow) {}
 
     public record ReviewRequest(Integer rating, String text) {}
 
@@ -140,7 +143,38 @@ public class CatalogController {
     @PostMapping("/bookings/{id}/status")
     public ResponseEntity<ApiResponse<Map<String, Object>>> status(@PathVariable("id") String id, @RequestBody StatusRequest r) {
         if (r.status() == null) throw new IllegalArgumentException("Status is required");
-        return ResponseEntity.ok(ApiResponse.ok(catalog.setStatus(id, r.status()), "Booking updated"));
+        return ResponseEntity.ok(ApiResponse.ok(catalog.setStatus(id, r.status(), Boolean.TRUE.equals(r.reschedule())),
+                "Booking updated"));
+    }
+
+    @PostMapping("/bookings/{id}/no-show")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> noShow(@PathVariable("id") String id, @RequestBody NoShowRequest r) {
+        boolean on = r == null || r.noShow() == null || r.noShow();
+        return ResponseEntity.ok(ApiResponse.ok(catalog.markNoShow(id, on), on ? "Marked as no-show" : "No-show undone"));
+    }
+
+    // ---- waitlist
+
+    @PostMapping("/waitlist")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> joinWaitlist(@RequestBody CatalogService.WaitlistInput in) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(catalog.joinWaitlist(in), "You're on the waitlist"));
+    }
+
+    @GetMapping("/waitlist/mine")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> myWaitlist() {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.myWaitlist(), "My waitlist"));
+    }
+
+    @PostMapping("/waitlist/{id}/leave")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> leaveWaitlist(@PathVariable("id") Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.leaveWaitlist(id), "Left the waitlist"));
+    }
+
+    @GetMapping("/waitlist")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> salonWaitlist(
+            @RequestParam(name = "date", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(name = "salonId", required = false) Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.salonWaitlist(date, salonId), "Waitlist"));
     }
 
     @PostMapping("/bookings/{id}/review")

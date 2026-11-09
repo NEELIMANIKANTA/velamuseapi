@@ -78,6 +78,10 @@ public class ServiceOffering {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    /** Weeks after a visit when the client is reminded to rebook this service (null = no reminder). */
+    @Column(name = "rebook_weeks")
+    private Integer rebookWeeks;
+
     @PrePersist
     void prePersist() {
         if (createdAt == null) createdAt = LocalDateTime.now();

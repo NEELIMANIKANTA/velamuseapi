@@ -118,6 +118,34 @@ public class User {
         return "VERIFIED".equals(getLicenseStatus());
     }
 
+    // ---- Text messages (TCPA): separate, recorded consent for reminders and for offers. ----
+    /** Appointment reminders and waitlist openings by text. */
+    @Column(name = "sms_reminders")
+    private Boolean smsReminders;
+
+    /** Rebooking nudges and offers by text (marketing; needs its own consent). */
+    @Column(name = "sms_offers")
+    private Boolean smsOffers;
+
+    /** When the person last turned a text option on, and for which number (proof of consent). */
+    @Column(name = "sms_consent_at")
+    private LocalDateTime smsConsentAt;
+
+    @Column(name = "sms_consent_phone", length = 20)
+    private String smsConsentPhone;
+
+    /** Set when the person deleted their account; the row stays only as an anonymous placeholder. */
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
+
+    public boolean wantsSmsReminders() {
+        return Boolean.TRUE.equals(smsReminders);
+    }
+
+    public boolean wantsSmsOffers() {
+        return Boolean.TRUE.equals(smsOffers);
+    }
+
     @PrePersist
     protected void onCreate() {
         if (this.createdAt == null) {

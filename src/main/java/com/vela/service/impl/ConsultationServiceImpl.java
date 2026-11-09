@@ -63,6 +63,13 @@ public class ConsultationServiceImpl implements ConsultationService {
         this.salonRepository = salonRepository;
     }
 
+    private com.vela.notify.Notifier notifier;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setNotifier(com.vela.notify.Notifier notifier) {
+        this.notifier = notifier;
+    }
+
     /**
      * Results a supervisor reviews. Once a student sends the consultation for approval, these
      * can only be changed by the supervisor (the student may still add confidence ratings,
@@ -475,6 +482,12 @@ public class ConsultationServiceImpl implements ConsultationService {
         r.setSupervisionDecidedAt(LocalDateTime.now());
         r.setSupervisionNote(truncate(note != null ? note.trim() : null, 300));
         consultations.save(r);
+        if (notifier != null && r.getSupervisionRequestedBy() != null) {
+            notifier.inbox(r.getSupervisionRequestedBy(), "CONSULTATION",
+                    approve ? "Consultation approved" : "Consultation needs changes",
+                    approve ? p.getFullName() + " approved your consultation. The client can see it now."
+                            : p.getFullName() + " asked for changes: " + note.trim(), "consultations");
+        }
         return supervisionOf(r);
     }
 

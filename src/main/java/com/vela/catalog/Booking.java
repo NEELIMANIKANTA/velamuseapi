@@ -83,6 +83,39 @@ public class Booking {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
+    /** Client didn't come. Stored beside the status (CANCELLED) so existing enum columns stay unchanged. */
+    @Column(name = "no_show")
+    private Boolean noShow;
+
+    /** Client cancelled inside the salon's cancellation window. */
+    @Column(name = "late_cancel")
+    private Boolean lateCancel;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    @Column(name = "cancelled_by_user_id")
+    private Long cancelledByUserId;
+
+    /** Reminder messages already sent (so the reminder job never repeats one). */
+    @Column(name = "reminder_day_sent_at")
+    private LocalDateTime reminderDaySentAt;
+
+    @Column(name = "reminder_soon_sent_at")
+    private LocalDateTime reminderSoonSentAt;
+
+    /** "Time to rebook" message sent after this completed visit. */
+    @Column(name = "rebook_nudge_sent_at")
+    private LocalDateTime rebookNudgeSentAt;
+
+    public boolean isNoShow() {
+        return Boolean.TRUE.equals(noShow);
+    }
+
+    public boolean isLateCancel() {
+        return Boolean.TRUE.equals(lateCancel);
+    }
+
     @PrePersist
     void prePersist() {
         if (createdAt == null) createdAt = LocalDateTime.now();

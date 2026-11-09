@@ -41,6 +41,7 @@ public class LeaveService {
     private final SalonRepository salons;
     private final BookingRepository bookings;
     private final AccessRules access;
+    private final com.vela.notify.Notifier notifier;
 
     private static boolean isAdmin(UserPrincipal p) {
         return AccessRules.isAdmin(p);
@@ -164,7 +165,13 @@ public class LeaveService {
         l.setDecidedByName(p.getFullName());
         l.setDecisionNote(clean != null && clean.length() > 300 ? clean.substring(0, 300) : clean);
         l.setDecidedAt(LocalDateTime.now());
-        return json(leaves.save(l), affectedBookings(l));
+        LeaveRequest saved = leaves.save(l);
+        String days = saved.getStartDate().equals(saved.getEndDate()) ? saved.getStartDate().toString()
+                : saved.getStartDate() + " to " + saved.getEndDate();
+        notifier.inbox(saved.getUserId(), "LEAVE", approve ? "Leave approved" : "Leave not approved",
+                "Your leave for " + days + (approve ? " was approved by " : " was not approved by ") + p.getFullName()
+                        + (clean != null && !clean.isEmpty() ? ": " + clean : "."), "leave");
+        return json(saved, affectedBookings(saved));
     }
 
     /** Who is off (approved) or waiting (pending) at the salon in a date range. */

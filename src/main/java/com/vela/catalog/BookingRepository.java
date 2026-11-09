@@ -16,4 +16,17 @@ public interface BookingRepository extends JpaRepository<Booking, String> {
     List<Booking> findByStylistIdAndBookingDate(Long stylistId, LocalDate date);
 
     List<Booking> findBySalonIdAndBookingDate(Long salonId, LocalDate date);
+
+    List<Booking> findByStatusAndBookingDateBetween(Booking.Status status, LocalDate from, LocalDate to);
+
+    List<Booking> findByStatusAndRebookNudgeSentAtIsNullAndBookingDateBetween(Booking.Status status, LocalDate from, LocalDate to);
+
+    long countByClientUserIdAndNoShowTrue(Long clientUserId);
+
+    long countByClientUserIdAndLateCancelTrue(Long clientUserId);
+
+    boolean existsByClientUserIdAndServiceIdAndStatusAndBookingDateGreaterThanEqual(Long clientUserId, Long serviceId,
+                                                                                      Booking.Status status, LocalDate from);
+
+    List<Booking> findByStylistIdAndStatusAndBookingDateGreaterThanEqual(Long stylistId, Booking.Status status, LocalDate from);
 }

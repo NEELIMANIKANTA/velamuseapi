@@ -45,6 +45,7 @@ public class AcademyService {
     private final UserRepository users;
     private final AccessRules access;
     private final VideoLinkSigner linkSigner;
+    private final com.vela.notify.Notifier notifier;
 
     // ------------------------------------------------------------------ who is who
 
@@ -314,7 +315,10 @@ public class AcademyService {
         s.setGradedByUserId(p.getUserId());
         s.setGradedByName(p.getFullName());
         s.setGradedAt(LocalDateTime.now());
-        return practiceJson(practice.save(s));
+        PracticeSubmission saved = practice.save(s);
+        notifier.inbox(saved.getStudentUserId(), "PRACTICE", "Practice graded: " + grade + " of 5",
+                p.getFullName() + " graded \"" + saved.getTitle() + "\". Open Practice to read the feedback.", "practice");
+        return practiceJson(saved);
     }
 
     // ------------------------------------------------------------------ storage self-test (admin)

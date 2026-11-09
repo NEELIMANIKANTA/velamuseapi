@@ -1,0 +1,114 @@
+package com.vela.notify;
+
+import com.vela.entity.User;
+import com.vela.repository.UserRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+/**
+ * Delivers a message to a person: always to their in-app inbox, and by text when they agreed to
+ * that kind of text (reminders, or offers) for the number on their profile.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class Notifier {
+
+    public enum Text { NONE, REMINDER, OFFER }
+
+    /** Every text names the sender and says how to stop (US carrier and TCPA practice). */
+    static final String TEXT_PREFIX = "VELA MUSE: ";
+    static final String TEXT_SUFFIX = " Reply STOP to opt out.";
+
+    private final NotificationRepository inbox;
+    private final UserRepository users;
+    private final SmsSender sms;
+
+    /** Inbox only. Never fails the caller's work: a broken notification is logged and skipped. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void inbox(Long userId, String kind, String title, String body, String link) {
+        if (userId == null) return;
+        try {
+            inbox.save(Notification.builder().userId(userId).kind(kind)
+                    .title(cut(title, 120)).body(cut(body, 500)).link(link).build());
+        } catch (RuntimeException e) {
+            log.warn("Could not store a {} notification: {}", kind, e.getClass().getSimpleName());
+        }
+    }
+
+    /** Inbox, plus a text when the person agreed to this kind of text. Returns true when a text was queued. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean send(Long userId, String kind, String title, String body, String link, Text text, String smsBody) {
+        inbox(userId, kind, title, body, link);
+        if (text == Text.NONE || userId == null) return false;
+        User u = users.findById(userId).orElse(null);
+        String to = textableNumber(u, text);
+        if (to == null) return false;
+        return sms.send(to, TEXT_PREFIX + (smsBody != null ? smsBody : body) + TEXT_SUFFIX);
+    }
+
+    /** The number to text, or null when this person hasn't agreed to this kind of text for their current number. */
+    static String textableNumber(User u, Text text) {
+        if (u == null || !u.isActive() || u.getDeletedAt() != null) return null;
+        boolean agreed = text == Text.REMINDER ? u.wantsSmsReminders() : text == Text.OFFER && u.wantsSmsOffers();
+        if (!agreed) return null;
+        String number = SmsSender.toE164(u.getCountryCode(), u.getPhone());
+        // Consent was given for a specific number; a changed number needs a fresh opt-in.
+        if (number == null || !number.equals(u.getSmsConsentPhone())) return null;
+        return number;
+    }
+
+    // ------------------------------------------------------------------ inbox API
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> list(Long userId) {
+        List<Map<String, Object>> items = inbox.findTop50ByUserIdOrderByCreatedAtDesc(userId).stream().map(Notifier::json).toList();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("items", items);
+        out.put("unread", inbox.countByUserIdAndReadAtIsNull(userId));
+        return out;
+    }
+
+    @Transactional(readOnly = true)
+    public long unread(Long userId) {
+        return inbox.countByUserIdAndReadAtIsNull(userId);
+    }
+
+    @Transactional
+    public void markRead(Long userId, Long id) {
+        Notification n = inbox.findById(id).orElseThrow(() -> new IllegalArgumentException("Notification not found"));
+        if (!Objects.equals(n.getUserId(), userId)) throw new IllegalArgumentException("Notification not found");
+        if (n.getReadAt() == null) {
+            n.setReadAt(LocalDateTime.now());
+            inbox.save(n);
+        }
+    }
+
+    @Transactional
+    public void markAllRead(Long userId) {
+        inbox.markAllRead(userId, LocalDateTime.now());
+    }
+
+    static Map<String, Object> json(Notification n) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", n.getId());
+        m.put("kind", n.getKind());
+        m.put("title", n.getTitle());
+        m.put("body", n.getBody());
+        m.put("link", n.getLink());
+        m.put("read", n.getReadAt() != null);
+        m.put("createdAt", n.getCreatedAt());
+        return m;
+    }
+
+    private static String cut(String s, int max) {
+        if (s == null) return null;
+        return s.length() > max ? s.substring(0, max - 1) + "…" : s;
+    }
+}

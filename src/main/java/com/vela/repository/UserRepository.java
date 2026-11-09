@@ -24,6 +24,11 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("SELECT COUNT(u) > 0 FROM User u WHERE u.phone IS NOT NULL AND (u.phone = :e164 OR u.phone = :tenDigits OR u.phone = :raw)")
     boolean existsByPhoneVariations(@Param("e164") String e164, @Param("tenDigits") String tenDigits, @Param("raw") String raw);
 
+    List<User> findByPhoneIn(java.util.Collection<String> phones);
+
+    @Query("SELECT COUNT(DISTINCT u) FROM User u JOIN u.roles r WHERE r = :role AND u.active = true AND u.userId <> :exceptId")
+    long countOtherActiveWithRole(@Param("role") Role role, @Param("exceptId") Long exceptId);
+
     Optional<User> findByAuthProviderAndProviderId(String authProvider, String providerId);
 
     @Query("SELECT u FROM User u JOIN u.roles r WHERE r = :role")

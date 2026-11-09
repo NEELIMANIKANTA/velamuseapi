@@ -40,6 +40,10 @@ public class SalonSchedule {
     @Column(name = "student_daily_limit")
     private Integer studentDailyLimit;
 
+    /** Hours before a visit inside which a client cancellation counts as late (null = 24). */
+    @Column(name = "cancel_window_hours")
+    private Integer cancelWindowHours;
+
     @Column(name = "updated_by_name", length = 150)
     private String updatedByName;
 
