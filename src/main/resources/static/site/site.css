@@ -44,6 +44,7 @@ p { margin: 0; }
 .top.scrolled { border-bottom-color: var(--line); }
 .top .wrap { display: flex; align-items: center; gap: 24px; height: 72px; }
 .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); }
+.brand picture { display: flex; flex: 0 0 auto; }
 .brand img { width: 40px; height: 40px; object-fit: contain; }
 .brand span { font: 600 19px/1 var(--display); letter-spacing: .22em; }
 .nav { display: flex; gap: 26px; margin-left: auto; }
