@@ -18,4 +18,7 @@ public interface AiService {
 
     /** Sends the consultation prompt to the active provider and returns the model's JSON answer. */
     Map<String, Object> evaluateConsultation(AiEvaluateRequest request);
+
+    /** Whether the consultation AI can run for this salon (enabled, reason, message). */
+    Map<String, Object> status(Long salonId);
 }

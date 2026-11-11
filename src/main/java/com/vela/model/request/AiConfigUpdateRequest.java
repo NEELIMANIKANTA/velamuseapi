@@ -21,4 +21,8 @@ public class AiConfigUpdateRequest {
     private String openAiApiKey;
     private boolean clearGeminiKey;
     private boolean clearOpenAiKey;
+    /** null = unchanged */
+    private Boolean aiEnabled;
+    /** null = unchanged; otherwise the full list of salons where the AI is off */
+    private java.util.List<Long> disabledSalonIds;
 }

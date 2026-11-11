@@ -15,6 +15,11 @@ import java.util.Map;
 @RequestMapping("/api/v1/ai")
 public interface AiController {
 
+    /** Can the consultation AI run for this salon? Staff write the analysis themselves when it can't. */
+    @GetMapping("/status")
+    @PreAuthorize("isAuthenticated()")
+    ResponseEntity<ApiResponse<Map<String, Object>>> status(@RequestParam(value = "salonId", required = false) Long salonId);
+
     @GetMapping("/config")
     @PreAuthorize("isAuthenticated()")
     ResponseEntity<ApiResponse<AiConfigResponse>> getConfig();

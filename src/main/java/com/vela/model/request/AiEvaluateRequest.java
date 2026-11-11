@@ -30,4 +30,6 @@ public class AiEvaluateRequest {
 
     /** Required for students: the consultation a supervisor approved. */
     private String consultationId;
+    /** The consultation's salon, for the per-salon AI switch (defaults to the caller's salon). */
+    private Long salonId;
 }

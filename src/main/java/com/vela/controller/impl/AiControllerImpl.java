@@ -20,6 +20,11 @@ public class AiControllerImpl implements AiController {
     private final AiService aiService;
 
     @Override
+    public ResponseEntity<ApiResponse<Map<String, Object>>> status(Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(aiService.status(salonId), "AI status"));
+    }
+
+    @Override
     public ResponseEntity<ApiResponse<AiConfigResponse>> getConfig() {
         return ResponseEntity.ok(ApiResponse.ok(aiService.getConfig(), "AI configuration"));
     }

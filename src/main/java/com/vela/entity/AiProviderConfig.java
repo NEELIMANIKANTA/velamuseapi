@@ -41,6 +41,14 @@ public class AiProviderConfig {
     @Builder.Default
     private Boolean multimodalEnabled = true;
 
+    /** Admin switch: false = the AI is off everywhere and staff write the analysis themselves. Null = on. */
+    @Column(name = "ai_enabled")
+    private Boolean aiEnabled;
+
+    /** Comma-separated salon ids where the AI is off even though it is on platform-wide. */
+    @Column(name = "ai_disabled_salons", length = 2000)
+    private String aiDisabledSalons;
+
     @Column(name = "gemini_api_key", length = 300)
     private String geminiApiKey;
 

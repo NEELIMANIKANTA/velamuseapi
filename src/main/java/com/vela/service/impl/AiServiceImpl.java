@@ -84,6 +84,11 @@ public class AiServiceImpl implements AiService {
         if (notBlank(req.getGeminiModel())) cfg.setGeminiModel(req.getGeminiModel().trim());
         if (notBlank(req.getOpenAiModel())) cfg.setOpenAiModel(req.getOpenAiModel().trim());
         if (req.getMultimodalEnabled() != null) cfg.setMultimodalEnabled(req.getMultimodalEnabled());
+        if (req.getAiEnabled() != null) cfg.setAiEnabled(req.getAiEnabled());
+        if (req.getDisabledSalonIds() != null) {
+            cfg.setAiDisabledSalons(req.getDisabledSalonIds().stream().filter(java.util.Objects::nonNull).distinct()
+                    .map(String::valueOf).collect(java.util.stream.Collectors.joining(",")));
+        }
 
         if (req.isClearGeminiKey()) cfg.setGeminiApiKey(null);
         else if (notBlank(req.getGeminiApiKey())) cfg.setGeminiApiKey(req.getGeminiApiKey().trim());
@@ -104,7 +109,51 @@ public class AiServiceImpl implements AiService {
                 .hasOpenAiKey(!openAiKey(cfg).isEmpty())
                 .geminiKeySource(keySource(cfg.getGeminiApiKey(), serverGeminiKey))
                 .openAiKeySource(keySource(cfg.getOpenAiApiKey(), serverOpenAiKey))
+                .aiEnabled(!Boolean.FALSE.equals(cfg.getAiEnabled()))
+                .disabledSalonIds(disabledSalons(cfg))
                 .build();
+    }
+
+    private static List<Long> disabledSalons(AiProviderConfig cfg) {
+        if (!notBlank(cfg.getAiDisabledSalons())) return List.of();
+        List<Long> out = new java.util.ArrayList<>();
+        for (String part : cfg.getAiDisabledSalons().split(",")) {
+            try {
+                out.add(Long.valueOf(part.trim()));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether the consultation AI can run for this salon, and if not why: ADMIN_OFF (switched off for
+     * everyone), SALON_OFF (switched off for this salon) or NO_KEY (no API key). Staff then write the
+     * analysis themselves.
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, Object> status(Long salonId) {
+        AiProviderConfig cfg = loadConfig();
+        Long salon = salonId != null ? salonId : accessRules.current().getSalonId();
+        String reason = null;
+        String message = null;
+        if (Boolean.FALSE.equals(cfg.getAiEnabled())) {
+            reason = "ADMIN_OFF";
+            message = "The AI analysis is switched off. Write the analysis yourself.";
+        } else if (salon != null && disabledSalons(cfg).contains(salon)) {
+            reason = "SALON_OFF";
+            message = "The AI analysis is switched off for this salon. Write the analysis yourself.";
+        } else if ((GEMINI.equals(cfg.getProvider()) ? geminiKey(cfg) : openAiKey(cfg)).isEmpty()) {
+            reason = "NO_KEY";
+            message = "No AI key has been added yet. Write the analysis yourself, or ask an admin to add a key.";
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("enabled", reason == null);
+        m.put("reason", reason);
+        m.put("message", message);
+        m.put("provider", cfg.getProvider());
+        return m;
     }
 
     private String geminiKey(AiProviderConfig cfg) {
@@ -167,6 +216,10 @@ public class AiServiceImpl implements AiService {
                 && !consultationService.studentMayRunAi(req.getConsultationId(), caller.getUserId())) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Save this consultation first. Once it is sent for approval only your supervisor can change the results.");
+        }
+        Map<String, Object> st = status(req.getSalonId());
+        if (!Boolean.TRUE.equals(st.get("enabled")) && !"NO_KEY".equals(st.get("reason"))) {
+            throw new AiProviderException(String.valueOf(st.get("message")));
         }
         AiProviderConfig cfg = loadConfig();
         boolean gemini = GEMINI.equals(cfg.getProvider());

@@ -77,7 +77,10 @@ public class ConsultationServiceImpl implements ConsultationService {
      */
     private static final Set<String> REVIEWED_FIELDS = Set.of(
             "service", "servicePrice", "durationMinutes", "agreedFormula", "conflicts", "clarityScore",
-            "summary", "prescribedProducts", "clientSummary", "stylistConclusion", "imageAnalysisNotes", "notes");
+            "summary", "prescribedProducts", "clientSummary", "stylistConclusion", "imageAnalysisNotes", "notes",
+            // the analysis written by hand (or edited) when the AI is off or failed
+            "issuesPresent", "treatmentSuggestions", "foodAndDietSuggestions", "whatToDoToday", "maintenanceCycle",
+            "analysisSource");
 
     public ConsultationServiceImpl(ConsultationRecordRepository consultations,
                                    ChairStationRecordRepository chairs,

@@ -20,4 +20,8 @@ public class AiConfigResponse {
     /** "admin" (set in the app), "server" (secrets.properties) or "none" */
     private String geminiKeySource;
     private String openAiKeySource;
+    /** Admin switch for the whole platform (staff write the analysis themselves when off). */
+    private boolean aiEnabled;
+    /** Salons where the AI is off even though it is on platform-wide. */
+    private java.util.List<Long> disabledSalonIds;
 }
