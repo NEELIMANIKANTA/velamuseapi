@@ -34,6 +34,9 @@ public final class ConsultationOptionDefaults {
     public static final Map<String, Set<String>> LOCKED = Map.of(
             "lifestyle.men.hairLength", Set.of("Long Hair / Man Bun"),
             "inspiration.finish", Set.of("Natural / air-dried finish", "Styled with heat (blowout, curls or straightened)", "Wet set or roller set"),
+            "color.pastColor", Set.of("Box dye", "Henna or metallic dye", "Previously lightened"),
+            "color.condition", Set.of("Porous", "Damaged"),
+            "color.testPieceResult", Set.of("Lifted as expected", "Uneven lift", "Damage or breakage", "Skin or scalp reaction"),
             "texture.damage", Set.of("Moderate (breakage or weak elasticity)", "Severe (gummy or snapping strands)"),
             "history.treatments", Set.of("Box Dark Dye (6-12 months ago)", "Henna or Herbal Plant Compound",
                     "Virgin Hair (Zero Chemical History)"));
@@ -124,6 +127,16 @@ public final class ConsultationOptionDefaults {
                         "Severe (gummy or snapping strands)")));
         m.put("texture.heatHistory", new Def("Heat use", 6, "all", false,
                 labels("Rarely uses heat", "Heat styles weekly", "Heat styles daily", "Recent heat damage")));
+        m.put("color.zoneNames", new Def("Color zone names (first three are used)", 6, "all", false,
+                labels("Zone 1 · Roots (first inch from the scalp)", "Zone 2 · Mid-lengths", "Zone 3 · Ends")));
+        m.put("color.pastColor", new Def("Past color in a zone", 6, "all", false,
+                labels("Virgin (never colored)", "Previously colored", "Previously lightened", "Box dye", "Henna or metallic dye")));
+        m.put("color.condition", new Def("Zone condition", 6, "all", false, labels("Healthy", "Dry", "Porous", "Damaged")));
+        m.put("color.developer", new Def("Developer", 6, "all", false, labels("10 vol", "20 vol", "30 vol", "40 vol")));
+        m.put("color.applicationOrder", new Def("Application order", 6, "all", false,
+                labels("Roots, then mid-lengths, then ends", "Mid-lengths and ends first, roots last", "Mid-lengths, then ends, then roots")));
+        m.put("color.testPieceResult", new Def("Test piece result", 6, "all", false,
+                labels("Lifted as expected", "Uneven lift", "Damage or breakage", "Skin or scalp reaction")));
         m.put("assessment.porosity", new Def("Cuticle porosity", 6, "all", false,
                 labels("Low (Resistant)", "Medium (Balanced)", "High (Porous / Over-processed)")));
         m.put("assessment.density", new Def("Hair strand density", 6, "all", false,

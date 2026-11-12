@@ -86,7 +86,8 @@ public class ConsultationServiceImpl implements ConsultationService {
             "issuesPresent", "treatmentSuggestions", "foodAndDietSuggestions", "whatToDoToday", "maintenanceCycle",
             "analysisSource",
             // answers from steps 2-7 that the supervisor can correct
-            "conflictResolutions", "textureProfile", "menCutDetails");
+            "conflictResolutions", "textureProfile", "menCutDetails",
+            "colorZones", "colorTargetLevel", "applicationOrder");
 
     public ConsultationServiceImpl(ConsultationRecordRepository consultations,
                                    ChairStationRecordRepository chairs,
