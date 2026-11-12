@@ -37,6 +37,10 @@ public class AcademyService {
     private static final Set<String> VIDEO_TYPES = Set.of(
             "video/mp4", "video/quicktime", "video/x-m4v", "video/3gpp", "video/webm");
 
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.vela.billing.BillingService billing;
+
     private final VideoStore store;
     private final VideoAssetRepository videos;
     private final LessonRepository lessons;
@@ -262,6 +266,7 @@ public class AcademyService {
     public Map<String, Object> submitPractice(Long assignmentId, String title, String videoId) {
         UserPrincipal p = access.current();
         if (!isStudent(p)) throw new AccessDeniedException("Only students submit practice");
+        billing.requireFeature(p, "ACADEMY");
         VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Upload the video first"));
         if (v.getKind() != VideoAsset.Kind.PRACTICE || !Objects.equals(v.getOwnerUserId(), p.getUserId())) {
             throw new AccessDeniedException("Use a practice video you uploaded");

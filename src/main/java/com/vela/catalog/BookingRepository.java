@@ -29,4 +29,6 @@ public interface BookingRepository extends JpaRepository<Booking, String> {
                                                                                       Booking.Status status, LocalDate from);
 
     List<Booking> findByStylistIdAndStatusAndBookingDateGreaterThanEqual(Long stylistId, Booking.Status status, LocalDate from);
+
+    List<Booking> findByPaymentStatusAndPaymentExpiresAtBefore(String paymentStatus, java.time.LocalDateTime before);
 }

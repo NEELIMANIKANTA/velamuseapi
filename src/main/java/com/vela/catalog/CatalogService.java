@@ -51,6 +51,7 @@ public class CatalogService {
     private final com.vela.repository.SalonChairSettingsRepository chairSettings;
     private final WaitlistRepository waitlist;
     private final com.vela.notify.Notifier notifier;
+    private final com.vela.billing.StudioPaymentService studioPayments;
 
     /** Default hours before a visit inside which a client cancellation counts as late. */
     static final int DEFAULT_CANCEL_WINDOW_HOURS = 24;
@@ -726,6 +727,8 @@ public class CatalogService {
 
         Salon salon = salonId != null ? salons.findById(salonId).orElse(null) : null;
         double price = s.getDiscountPrice() != null ? s.getDiscountPrice() : s.getPrice();
+        // A client booking themselves pays the studio's deposit or full price, if the studio asks for it.
+        double due = clientId != null && !staff ? studioPayments.amountFor(salonId, price) : 0;
         Booking b = bookings.save(Booking.builder()
                 .id("BK-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(Locale.ROOT))
                 .serviceId(s.getId()).serviceName(s.getName()).price(price).durationMinutes(s.getDurationMinutes())
@@ -734,24 +737,51 @@ public class CatalogService {
                 .stylistId(stylistId).stylistName(stylistName)
                 .bookingDate(in.date()).startTime(start)
                 .notes(in.notes() != null && in.notes().length() > 500 ? in.notes().substring(0, 500) : in.notes())
+                .paymentStatus(due > 0 ? "PENDING" : null).amountDue(due > 0 ? due : null)
                 .createdByUserId(p.getUserId()).build());
 
+        if (due > 0) {
+            // Confirmed (and announced) once the payment goes through; the time is held meanwhile.
+            Map<String, Object> payment;
+            try {
+                payment = studioPayments.startCheckout(b);
+            } catch (RuntimeException e) {
+                bookings.delete(b);
+                throw new IllegalArgumentException("We couldn't start the payment: " + e.getMessage());
+            }
+            Map<String, Object> out = bookingJson(b);
+            out.put("payment", payment);
+            return out;
+        }
+        announceBooking(b);
+        return bookingJson(b);
+    }
+
+    /** Tells the client (with the waitlist cleanup) and the stylist about a confirmed booking. */
+    @Transactional
+    public void announceBooking(Booking b) {
+        ServiceOffering s = services.findById(b.getServiceId()).orElse(null);
+        String serviceName = s != null ? s.getName() : b.getServiceName();
+        Long clientId = b.getClientUserId();
+        String clientName = b.getClientName();
+        Long stylistId = b.getStylistId();
         String when = whenText(b);
         if (clientId != null) {
             // A waitlist spot for this service and day is now fulfilled.
-            waitlist.findByClientUserIdAndServiceIdAndDateAndStatusIn(clientId, s.getId(), in.date(),
+            waitlist.findByClientUserIdAndServiceIdAndDateAndStatusIn(clientId, b.getServiceId(), b.getBookingDate(),
                     List.of(WaitlistEntry.Status.WAITING, WaitlistEntry.Status.OFFERED)).forEach(w -> {
                 w.setStatus(WaitlistEntry.Status.BOOKED);
                 waitlist.save(w);
             });
             notifier.inbox(clientId, "BOOKING", "Booking confirmed",
-                    s.getName() + " at " + nz(b.getSalonName(), "the salon") + ", " + when + ".", "bookings");
+                    serviceName + " at " + nz(b.getSalonName(), "the salon") + ", " + when + "."
+                            + ("PAID".equals(b.getPaymentStatus()) && b.getAmountDue() != null
+                            ? String.format(java.util.Locale.US, " Paid $%.2f.", b.getAmountDue()) : ""), "bookings");
         }
-        if (stylistId != null && !Objects.equals(stylistId, p.getUserId())) {
+        if (stylistId != null && !Objects.equals(stylistId, b.getCreatedByUserId())) {
             notifier.inbox(stylistId, "BOOKING", "New booking",
-                    clientName + " booked " + s.getName() + " for " + when + ".", "calendar");
+                    clientName + " booked " + serviceName + " for " + when + ".", "calendar");
         }
-        return bookingJson(b);
     }
 
     /** "Tue, Nov 10 at 2:00 PM" (salon's local time). */
@@ -1131,6 +1161,10 @@ public class CatalogService {
         m.put("noShow", b.isNoShow());
         m.put("lateCancel", b.isLateCancel());
         m.put("cancelledAt", b.getCancelledAt());
+        m.put("paymentStatus", b.getPaymentStatus());
+        m.put("amountDue", b.getAmountDue());
+        m.put("paidAt", b.getPaidAt());
+        m.put("paymentExpiresAt", b.getPaymentExpiresAt());
         int window = cancelWindowHours(b.getSalonId());
         m.put("cancelWindowHours", window);
         // Cancelling right now would count as late (shown to the client before they confirm).

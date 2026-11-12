@@ -84,6 +84,23 @@ public class Booking {
     private LocalDateTime updatedAt;
 
     /** Client didn't come. Stored beside the status (CANCELLED) so existing enum columns stay unchanged. */
+    /** null = nothing to pay; PENDING = waiting for Stripe; PAID; EXPIRED (not paid in time, slot freed). */
+    @Column(name = "payment_status", length = 10)
+    private String paymentStatus;
+
+    /** Amount the client pays at booking (deposit or full price), in dollars. */
+    @Column(name = "amount_due")
+    private Double amountDue;
+
+    @Column(name = "payment_session_id", length = 120)
+    private String paymentSessionId;
+
+    @Column(name = "payment_expires_at")
+    private LocalDateTime paymentExpiresAt;
+
+    @Column(name = "paid_at")
+    private LocalDateTime paidAt;
+
     @Column(name = "no_show")
     private Boolean noShow;
 

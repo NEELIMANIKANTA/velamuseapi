@@ -47,6 +47,11 @@ public class AiServiceImpl implements AiService {
             .build();
 
     private final AccessRules accessRules;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.vela.billing.BillingService billing;
+
     private final ConsultationService consultationService;
 
     public AiServiceImpl(AiProviderConfigRepository repository,
@@ -212,6 +217,7 @@ public class AiServiceImpl implements AiService {
         // Students run the AI on their own saved draft (counted against the salon's daily limit),
         // then send the finished consultation for approval. After that only the supervisor changes it.
         var caller = accessRules.current();
+        billing.requireFeature(caller, "AI_ANALYSIS");
         if (AccessRules.isStudentOnly(caller)
                 && !consultationService.studentMayRunAi(req.getConsultationId(), caller.getUserId())) {
             throw new org.springframework.security.access.AccessDeniedException(

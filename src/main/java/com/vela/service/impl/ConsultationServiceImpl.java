@@ -45,6 +45,10 @@ public class ConsultationServiceImpl implements ConsultationService {
     private static final int DEFAULT_CHAIR_COUNT = 6;
     private static final int MAX_CHAIRS = 32;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.vela.billing.BillingService billing;
+
     private final ConsultationRecordRepository consultations;
     private final ChairStationRecordRepository chairs;
     private final SalonChairSettingsRepository chairSettings;
@@ -123,6 +127,8 @@ public class ConsultationServiceImpl implements ConsultationService {
         }
 
         Optional<ConsultationRecord> existing = consultations.findById(id);
+        // Starting a new consultation needs an active plan when the admin requires subscriptions.
+        if (existing.isEmpty() && isStaff(p)) billing.requireFeature(p, "CONSULTATIONS");
         if (existing.isPresent() && !isAdmin(p) && !canSee(existing.get(), p)) {
             throw new AccessDeniedException("This consultation belongs to another salon");
         }
