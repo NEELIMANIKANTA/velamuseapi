@@ -21,6 +21,7 @@ public class PublicPaymentController {
 
     private final BillingService billing;
     private final StudioPaymentService studios;
+    private final com.vela.home.PackagePurchaseService packagePurchases;
 
     public record VerifyRequest(String kind, String sessionId, String ref) {
     }
@@ -29,6 +30,8 @@ public class PublicPaymentController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> verify(@RequestBody VerifyRequest r) {
         Map<String, Object> out = "booking".equals(r.kind())
                 ? studios.verify(r.ref(), r.sessionId())
+                : "package".equals(r.kind())
+                ? packagePurchases.verify(r.ref(), r.sessionId())
                 : billing.verifySubscriptionCheckout(r.sessionId(), r.ref());
         return ResponseEntity.ok(ApiResponse.ok(out, "Payment checked"));
     }

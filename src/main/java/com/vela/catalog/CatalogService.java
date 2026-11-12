@@ -54,6 +54,8 @@ public class CatalogService {
     private final com.vela.billing.StudioPaymentService studioPayments;
     private final com.vela.features.FeatureService features;
     private final com.vela.billing.BillingService billing;
+    private final com.vela.home.HomeContentService homeContent;
+    private final com.vela.home.PackagePurchaseService packagePurchases;
 
     /** How far ahead clients can book; members of a plan with "book ahead" get more. */
     static final int CLIENT_BOOKING_DAYS = 90;
@@ -538,6 +540,17 @@ public class CatalogService {
         return out;
     }
 
+    /** Free start times for a one-visit package (all its services back to back). */
+    @Transactional(readOnly = true)
+    public Map<String, Object> packageAvailability(Long packageId, LocalDate date, Long stylistId, Long salonId) {
+        UserPrincipal p = access.current();
+        ServiceOffering s = homeContent.bundleAsService(packageId, salonId);
+        Long salon = s.getSalonId() != null ? s.getSalonId() : (salonId != null ? salonId : p.getSalonId());
+        Map<String, Object> out = slotsFor(s, date, stylistId, salon);
+        out.put("waitlistOpen", false);
+        return out;
+    }
+
     /** Every time still ahead is taken (and there were times ahead). */
     static boolean fullDay(Map<String, Object> slotsResult) {
         List<?> ahead = ((List<?>) slotsResult.get("slots")).stream()
@@ -647,14 +660,22 @@ public class CatalogService {
         return aStart.isBefore(bEnd) && bStart.isBefore(aEnd);
     }
 
-    /** rescheduleOf: the booking this one replaces (the old visit is cancelled once the new one is confirmed). */
+    /**
+     * rescheduleOf: the booking this one replaces (the old visit is cancelled once the new one is confirmed).
+     * packageId: book a one-visit package (instead of serviceId). packagePurchaseId: use a visit of a prepaid package.
+     */
     public record BookingInput(Long serviceId, LocalDate date, String startTime, Long stylistId, Long salonId,
-                               String clientName, String clientPhone, String notes, String rescheduleOf) {}
+                               String clientName, String clientPhone, String notes, String rescheduleOf,
+                               Long packageId, Long packagePurchaseId) {}
 
     @Transactional
     public Map<String, Object> book(BookingInput in) {
         UserPrincipal p = access.current();
-        ServiceOffering s = services.findById(in.serviceId()).orElseThrow(() -> new IllegalArgumentException("Service not found"));
+        if (in.packageId() != null && in.packagePurchaseId() != null) throw new IllegalArgumentException("Choose one package");
+        // A one-visit package books like one combined service (its services' time, the package price).
+        ServiceOffering s = in.packageId() != null
+                ? homeContent.bundleAsService(in.packageId(), in.salonId())
+                : services.findById(in.serviceId() == null ? -1 : in.serviceId()).orElseThrow(() -> new IllegalArgumentException("Service not found"));
         if (!Boolean.TRUE.equals(s.getActive())) throw new IllegalArgumentException("This service is not available right now");
         if (in.date() == null || in.startTime() == null) throw new IllegalArgumentException("Pick a date and time");
         LocalTime start;
@@ -754,16 +775,34 @@ public class CatalogService {
                 && in.date().isAfter(LocalDate.now(zone).plusDays(CLIENT_BOOKING_DAYS + perks.bookAheadDays()))) {
             throw new IllegalArgumentException("You can book up to " + (CLIENT_BOOKING_DAYS + perks.bookAheadDays()) + " days ahead");
         }
-        double price = perks.discountPercent() > 0 ? round2(listPrice * (100 - perks.discountPercent()) / 100.0) : listPrice;
+        // Packages already have their own price, so the member discount is for single services.
+        boolean memberDiscount = perks.discountPercent() > 0 && in.packageId() == null && in.packagePurchaseId() == null;
+        double price = memberDiscount ? round2(listPrice * (100 - perks.discountPercent()) / 100.0) : listPrice;
+        String packageName = in.packageId() != null ? s.getName() : null;
+        if (in.packagePurchaseId() != null) {
+            if (clientId == null) throw new IllegalArgumentException("Choose the client whose package this is");
+            // Prepaid: nothing to pay now; one visit of the package is used.
+            // Moving a prepaid visit to a new time keeps its visit (so it works even when it holds the last one).
+            boolean sameVisit = moving != null && Objects.equals(moving.getPackagePurchaseId(), in.packagePurchaseId())
+                    && Objects.equals(moving.getServiceId(), s.getId());
+            packageName = sameVisit
+                    ? packagePurchases.checkMovedVisit(in.packagePurchaseId(), clientId, s.getId(), salonId)
+                    : packagePurchases.useCredit(in.packagePurchaseId(), clientId, s.getId(), salonId);
+            price = 0;
+        }
         // A client booking themselves pays the studio's deposit or full price, if the studio asks for it
         // (members whose plan waives the deposit pay at the studio instead).
-        double due = clientId != null && !staff && !perks.waiveDeposit() ? studioPayments.amountFor(salonId, price) : 0;
+        double due = clientId != null && !staff && !perks.waiveDeposit() && in.packagePurchaseId() == null
+                ? studioPayments.amountFor(salonId, price) : 0;
         Booking b = bookings.save(Booking.builder()
                 .id("BK-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(Locale.ROOT))
                 .serviceId(s.getId()).serviceName(s.getName()).price(price).durationMinutes(s.getDurationMinutes())
-                .listPrice(perks.discountPercent() > 0 ? listPrice : null)
+                .listPrice(memberDiscount ? listPrice : null)
                 .rescheduledFrom(moving != null ? moving.getId() : null)
-                .memberDiscountPercent(perks.discountPercent() > 0 ? perks.discountPercent() : null)
+                .memberDiscountPercent(memberDiscount ? perks.discountPercent() : null)
+                .packageId(in.packageId())
+                .packagePurchaseId(in.packagePurchaseId())
+                .packageName(packageName)
                 .clientUserId(clientId).clientName(clientName).clientPhone(clientPhone)
                 .salonId(salonId).salonName(salon != null ? salon.getName() : null)
                 .stylistId(stylistId).stylistName(stylistName)
@@ -792,7 +831,7 @@ public class CatalogService {
     /** Tells the client (with the waitlist cleanup) and the stylist about a confirmed booking. */
     @Transactional
     public void announceBooking(Booking b) {
-        ServiceOffering s = services.findById(b.getServiceId()).orElse(null);
+        ServiceOffering s = b.getPackageId() != null ? null : services.findById(b.getServiceId()).orElse(null);
         String serviceName = s != null ? s.getName() : b.getServiceName();
         Long clientId = b.getClientUserId();
         String clientName = b.getClientName();
@@ -813,6 +852,9 @@ public class CatalogService {
             String oldWhen = whenText(old);
             // The old time is freed now that the new one is confirmed (a paid reschedule waits for the payment).
             if (old.getStatus() != Booking.Status.CANCELLED && old.getStatus() != Booking.Status.COMPLETED) {
+                boolean visitMoved = old.getPackagePurchaseId() != null && Objects.equals(old.getPackagePurchaseId(), b.getPackagePurchaseId())
+                        && Objects.equals(old.getServiceId(), b.getServiceId());
+                if (old.getPackagePurchaseId() != null && !visitMoved) packagePurchases.restoreCredit(old.getPackagePurchaseId(), old.getServiceId());
                 old.setStatus(Booking.Status.CANCELLED);
                 old.setCancelledAt(LocalDateTime.now());
                 old.setCancelledByUserId(b.getCreatedByUserId());
@@ -928,6 +970,7 @@ public class CatalogService {
             b.setCancelledAt(LocalDateTime.now());
             b.setCancelledByUserId(p.getUserId());
             if (ownClient && !salonStaff && !reschedule && insideCancelWindow(b)) b.setLateCancel(true);
+            if (b.getPackagePurchaseId() != null) packagePurchases.restoreCredit(b.getPackagePurchaseId(), b.getServiceId());
         } else {
             if (!salonStaff) throw new AccessDeniedException("Only salon staff can update a booking");
             if (before == Booking.Status.CANCELLED) throw new IllegalArgumentException("This booking was cancelled");
@@ -1218,6 +1261,9 @@ public class CatalogService {
         m.put("serviceName", b.getServiceName());
         m.put("price", b.getPrice());
         m.put("listPrice", b.getListPrice());
+        m.put("packageId", b.getPackageId());
+        m.put("packagePurchaseId", b.getPackagePurchaseId());
+        m.put("packageName", b.getPackageName());
         m.put("memberDiscountPercent", b.getMemberDiscountPercent());
         m.put("durationMinutes", b.getDurationMinutes());
         m.put("clientName", b.getClientName());

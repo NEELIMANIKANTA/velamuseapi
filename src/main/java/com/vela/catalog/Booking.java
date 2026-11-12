@@ -73,6 +73,17 @@ public class Booking {
     @Column(name = "member_discount_percent")
     private Integer memberDiscountPercent;
 
+    /** A one-visit package booked as this visit. */
+    @Column(name = "package_id")
+    private Long packageId;
+
+    /** A prepaid package whose visit this booking uses. */
+    @Column(name = "package_purchase_id")
+    private Long packagePurchaseId;
+
+    @Column(name = "package_name", length = 80)
+    private String packageName;
+
     /** When this visit replaces an earlier one (a reschedule): the earlier booking's id. */
     @Column(name = "rescheduled_from", length = 32)
     private String rescheduledFrom;

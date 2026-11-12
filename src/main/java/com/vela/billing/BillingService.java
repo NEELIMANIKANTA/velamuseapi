@@ -55,6 +55,7 @@ public class BillingService {
     private final AccessRules access;
     private final SecretBox box;
     private final StripeClient stripe;
+    private final org.springframework.beans.factory.ObjectProvider<com.vela.home.PackagePurchaseService> packagePurchases;
 
     @Value("${vela.app.web-url:${VELA_WEB_APP_URL:http://127.0.0.1:4180}}")
     private String webUrl;
@@ -89,6 +90,24 @@ public class BillingService {
 
     String web() {
         return webUrl.endsWith("/") ? webUrl.substring(0, webUrl.length() - 1) : webUrl;
+    }
+
+    // ------------------------------------------------------------------ for other parts of the app (packages)
+
+    /** Stripe secret key of the account that sells something: a studio's own, or the platform's when salonId is null. */
+    public String sellerKey(Long salonId) {
+        return keyForAccount(salonId);
+    }
+
+    /** The web app's address (for payment return pages). */
+    public String webAddress() {
+        return web();
+    }
+
+    /** The platform currency ("usd" by default). */
+    public String currency() {
+        String c = settings().getCurrency();
+        return c == null || c.isBlank() ? "usd" : c;
     }
 
     @Transactional(readOnly = true)
@@ -813,6 +832,7 @@ public class BillingService {
         if (!StripeClient.validSignature(payload, signature, secret)) throw new IllegalArgumentException("Invalid signature");
         JsonNode event = tools.jackson.databind.json.JsonMapper.builder().build().readTree(payload);
         String type = event.path("type").asText();
+        if (packagePurchases.getIfAvailable() != null && packagePurchases.getObject().handleStripeEvent(event, null)) return;
         String subId = subscriptionIdOf(event);
         if (!subId.isEmpty()) {
             try {

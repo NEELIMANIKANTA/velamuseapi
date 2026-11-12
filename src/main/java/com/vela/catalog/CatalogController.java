@@ -107,6 +107,15 @@ public class CatalogController {
         return ResponseEntity.ok(ApiResponse.ok(catalog.availability(id, date, stylistId, salonId), "Available times"));
     }
 
+    @GetMapping("/packages/{id}/availability")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> packageAvailability(
+            @PathVariable("id") Long id,
+            @RequestParam("date") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(name = "stylistId", required = false) Long stylistId,
+            @RequestParam(name = "salonId", required = false) Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.packageAvailability(id, date, stylistId, salonId), "Available times"));
+    }
+
     @GetMapping("/services/{id}/reviews")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> reviews(@PathVariable("id") Long id) {
         return ResponseEntity.ok(ApiResponse.ok(catalog.reviewsFor(id), "Reviews"));

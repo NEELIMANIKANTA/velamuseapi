@@ -41,10 +41,13 @@ public class StudioPaymentService {
     private final StripeClient stripe;
     private final AccessRules access;
     private final CatalogService catalog;
+    private final org.springframework.beans.factory.ObjectProvider<com.vela.home.PackagePurchaseService> packagePurchases;
 
     public StudioPaymentService(StudioPaymentSettingsRepository repo, SalonRepository salons, UserRepository users,
                                 BookingRepository bookings, BillingService billing, SecretBox box, StripeClient stripe,
-                                AccessRules access, @Lazy CatalogService catalog) {
+                                AccessRules access, @Lazy CatalogService catalog,
+                                org.springframework.beans.factory.ObjectProvider<com.vela.home.PackagePurchaseService> packagePurchases) {
+        this.packagePurchases = packagePurchases;
         this.repo = repo;
         this.salons = salons;
         this.users = users;
@@ -257,6 +260,9 @@ public class StudioPaymentService {
         if (!StripeClient.validSignature(payload, signature, secret)) throw new IllegalArgumentException("Invalid signature");
         JsonNode event = tools.jackson.databind.json.JsonMapper.builder().build().readTree(payload);
         JsonNode obj = event.path("data").path("object");
+        // A prepaid package sold by this studio.
+        com.vela.home.PackagePurchaseService pp = packagePurchases.getIfAvailable();
+        if (pp != null && pp.handleStripeEvent(event, salonId)) return;
         String subId = BillingService.subscriptionIdOf(event);
         if (!subId.isEmpty()) {
             // A client membership sold by this studio.
