@@ -53,6 +53,10 @@ public class CatalogService {
     private final com.vela.notify.Notifier notifier;
     private final com.vela.billing.StudioPaymentService studioPayments;
     private final com.vela.features.FeatureService features;
+    private final com.vela.billing.BillingService billing;
+
+    /** How far ahead clients can book; members of a plan with "book ahead" get more. */
+    static final int CLIENT_BOOKING_DAYS = 90;
 
     /** Default hours before a visit inside which a client cancellation counts as late. */
     static final int DEFAULT_CANCEL_WINDOW_HOURS = 24;
@@ -730,12 +734,23 @@ public class CatalogService {
         }
 
         Salon salon = salonId != null ? salons.findById(salonId).orElse(null) : null;
-        double price = s.getDiscountPrice() != null ? s.getDiscountPrice() : s.getPrice();
-        // A client booking themselves pays the studio's deposit or full price, if the studio asks for it.
-        double due = clientId != null && !staff ? studioPayments.amountFor(salonId, price) : 0;
+        double listPrice = s.getDiscountPrice() != null ? s.getDiscountPrice() : s.getPrice();
+        // Membership perks of the client the visit is for (platform-wide or this studio's).
+        com.vela.billing.BillingService.Perks perks = clientId != null ? billing.perksFor(clientId, salonId)
+                : com.vela.billing.BillingService.Perks.NONE;
+        if (clientId != null && !staff
+                && in.date().isAfter(LocalDate.now(zone).plusDays(CLIENT_BOOKING_DAYS + perks.bookAheadDays()))) {
+            throw new IllegalArgumentException("You can book up to " + (CLIENT_BOOKING_DAYS + perks.bookAheadDays()) + " days ahead");
+        }
+        double price = perks.discountPercent() > 0 ? round2(listPrice * (100 - perks.discountPercent()) / 100.0) : listPrice;
+        // A client booking themselves pays the studio's deposit or full price, if the studio asks for it
+        // (members whose plan waives the deposit pay at the studio instead).
+        double due = clientId != null && !staff && !perks.waiveDeposit() ? studioPayments.amountFor(salonId, price) : 0;
         Booking b = bookings.save(Booking.builder()
                 .id("BK-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(Locale.ROOT))
                 .serviceId(s.getId()).serviceName(s.getName()).price(price).durationMinutes(s.getDurationMinutes())
+                .listPrice(perks.discountPercent() > 0 ? listPrice : null)
+                .memberDiscountPercent(perks.discountPercent() > 0 ? perks.discountPercent() : null)
                 .clientUserId(clientId).clientName(clientName).clientPhone(clientPhone)
                 .salonId(salonId).salonName(salon != null ? salon.getName() : null)
                 .stylistId(stylistId).stylistName(stylistName)
@@ -1147,6 +1162,8 @@ public class CatalogService {
         m.put("serviceId", b.getServiceId());
         m.put("serviceName", b.getServiceName());
         m.put("price", b.getPrice());
+        m.put("listPrice", b.getListPrice());
+        m.put("memberDiscountPercent", b.getMemberDiscountPercent());
         m.put("durationMinutes", b.getDurationMinutes());
         m.put("clientName", b.getClientName());
         m.put("clientPhone", b.getClientPhone());

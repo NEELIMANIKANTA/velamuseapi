@@ -73,6 +73,20 @@ public class BillingService {
         return box.decrypt(settings().getSecretKey());
     }
 
+    /** A studio's own Stripe secret key ("" when it has none). */
+    String studioKey(Long salonId) {
+        return salonId == null ? "" : studioRepo.findById(salonId).map(x -> box.decrypt(x.getSecretKey())).orElse("");
+    }
+
+    /** The Stripe account a plan is billed in: the studio's for a studio membership, otherwise the platform's. */
+    String keyFor(SubscriptionPlan p) {
+        return p.getSalonId() != null ? studioKey(p.getSalonId()) : platformKey();
+    }
+
+    String keyForAccount(Long accountSalonId) {
+        return accountSalonId != null ? studioKey(accountSalonId) : platformKey();
+    }
+
     String web() {
         return webUrl.endsWith("/") ? webUrl.substring(0, webUrl.length() - 1) : webUrl;
     }
@@ -201,7 +215,27 @@ public class BillingService {
 
     public record PlanRequest(String name, String description, Audience audience, Double price, String currency,
                               SubscriptionPlan.Interval interval, Integer trialDays, SubscriptionPlan.SeatPricing seatPricing,
-                              Integer seatLimit, List<String> features, Boolean active, Integer sortOrder) {
+                              Integer seatLimit, List<String> features, Boolean active, Integer sortOrder,
+                              Long salonId, Integer discountPercent, Boolean waiveDeposit, Integer bookAheadDays,
+                              String perksText) {
+    }
+
+    /** Admins manage every plan; a studio's manager manages that studio's client memberships. */
+    void requireCanManagePlan(Audience audience, Long salonId) {
+        UserPrincipal p = access.current();
+        if (AccessRules.isAdmin(p)) return;
+        boolean ownStudio = p.getActiveRole() == Role.ROLE_MANAGER && audience == Audience.CLIENT
+                && salonId != null && salonId.equals(p.getSalonId());
+        if (!ownStudio) throw new AccessDeniedException("Only an admin, or this studio's manager for its client memberships, can change this plan.");
+    }
+
+    /** A studio's client memberships (all, including hidden) for its manager or an admin. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> studioPlans(Long salonId) {
+        requireCanManagePlan(Audience.CLIENT, salonId);
+        return plans.findAllByOrderBySortOrderAscIdAsc().stream()
+                .filter(x -> x.getAudience() == Audience.CLIENT && salonId.equals(x.getSalonId()))
+                .map(this::planView).toList();
     }
 
     @Transactional(readOnly = true)
@@ -215,6 +249,8 @@ public class BillingService {
     public Map<String, Object> savePlan(Long id, PlanRequest r) {
         SubscriptionPlan p = id == null ? new SubscriptionPlan()
                 : plans.findById(id).orElseThrow(() -> new IllegalArgumentException("Plan not found"));
+        if (id != null) requireCanManagePlan(p.getAudience(), p.getSalonId());
+        requireCanManagePlan(r.audience(), r.audience() == Audience.CLIENT ? r.salonId() : null);
         if (r.name() == null || r.name().isBlank()) throw new IllegalArgumentException("Give the plan a name.");
         if (r.name().trim().length() > 80) throw new IllegalArgumentException("Keep the plan name under 80 characters.");
         if (r.audience() == null) throw new IllegalArgumentException("Choose who the plan is for: Individual or School.");
@@ -223,7 +259,24 @@ public class BillingService {
         if (r.trialDays() != null && (r.trialDays() < 0 || r.trialDays() > 365)) throw new IllegalArgumentException("Free trial must be 0 to 365 days.");
         if (r.seatLimit() != null && r.seatLimit() < 1) throw new IllegalArgumentException("Seat limit must be at least 1.");
         List<String> feats = r.features() == null ? List.of() : r.features().stream().filter(FEATURES::containsKey).distinct().toList();
-        if (feats.isEmpty()) throw new IllegalArgumentException("Choose at least one thing the plan includes.");
+        boolean client = r.audience() == Audience.CLIENT;
+        if (!client && feats.isEmpty()) throw new IllegalArgumentException("Choose at least one thing the plan includes.");
+        if (client) {
+            if (r.salonId() != null && salons.findById(r.salonId()).isEmpty()) throw new IllegalArgumentException("Studio not found.");
+            if (r.discountPercent() != null && (r.discountPercent() < 0 || r.discountPercent() > 100)) {
+                throw new IllegalArgumentException("Discount must be 0 to 100%.");
+            }
+            if (r.bookAheadDays() != null && (r.bookAheadDays() < 0 || r.bookAheadDays() > 365)) {
+                throw new IllegalArgumentException("Extra booking days must be 0 to 365.");
+            }
+            boolean anyPerk = (r.discountPercent() != null && r.discountPercent() > 0) || Boolean.TRUE.equals(r.waiveDeposit())
+                    || (r.bookAheadDays() != null && r.bookAheadDays() > 0) || (r.perksText() != null && !r.perksText().isBlank());
+            if (!anyPerk) throw new IllegalArgumentException("Give the membership at least one perk.");
+            if (r.perksText() != null && r.perksText().length() > 1000) throw new IllegalArgumentException("Keep the perks under 1,000 characters.");
+        }
+        if (p.getId() != null && !Objects.equals(p.getSalonId(), client ? r.salonId() : null) && hasSubscribers(p.getId())) {
+            throw new IllegalArgumentException("This membership has members, so it can't move to another studio. Create a new one instead.");
+        }
         if (p.getId() != null && p.getAudience() != r.audience() && hasSubscribers(p.getId())) {
             throw new IllegalArgumentException("This plan has subscribers, so it can't switch between Individual and School. Create a new plan instead.");
         }
@@ -237,10 +290,15 @@ public class BillingService {
         p.setSeatPricing(r.audience() == Audience.SCHOOL ? Objects.requireNonNullElse(r.seatPricing(), SubscriptionPlan.SeatPricing.FLAT) : null);
         p.setSeatLimit(r.audience() == Audience.SCHOOL && p.getSeatPricing() == SubscriptionPlan.SeatPricing.FLAT ? r.seatLimit() : null);
         p.setFeatures(String.join(",", feats));
+        p.setSalonId(client ? r.salonId() : null);
+        p.setDiscountPercent(client && r.discountPercent() != null && r.discountPercent() > 0 ? r.discountPercent() : null);
+        p.setWaiveDeposit(client && Boolean.TRUE.equals(r.waiveDeposit()) ? Boolean.TRUE : null);
+        p.setBookAheadDays(client && r.bookAheadDays() != null && r.bookAheadDays() > 0 ? r.bookAheadDays() : null);
+        p.setPerksText(client && r.perksText() != null && !r.perksText().isBlank() ? r.perksText().trim() : null);
         p.setActive(r.active() == null || r.active());
         p.setSortOrder(r.sortOrder() == null ? 100 : r.sortOrder());
         p = plans.save(p);
-        String key = platformKey();
+        String key = keyFor(p);
         if (!key.isEmpty()) {
             try {
                 ensurePrice(p, key);
@@ -254,6 +312,7 @@ public class BillingService {
     @Transactional
     public Map<String, Object> deletePlan(Long id) {
         SubscriptionPlan p = plans.findById(id).orElseThrow(() -> new IllegalArgumentException("Plan not found"));
+        requireCanManagePlan(p.getAudience(), p.getSalonId());
         if (hasSubscribers(id)) {
             p.setActive(false);
             plans.save(p);
@@ -271,13 +330,13 @@ public class BillingService {
     String ensurePrice(SubscriptionPlan p, String key) {
         if (p.getStripeProductId() == null) {
             Map<String, String> f = StripeClient.form();
-            f.put("name", "Vela Muse " + p.getName());
+            f.put("name", productName(p));
             if (p.getDescription() != null) f.put("description", p.getDescription());
             f.put("metadata[plan_id]", String.valueOf(p.getId()));
             p.setStripeProductId(stripe.post(key, "/v1/products", f).path("id").asText());
         } else {
             Map<String, String> f = StripeClient.form();
-            f.put("name", "Vela Muse " + p.getName());
+            f.put("name", productName(p));
             stripe.post(key, "/v1/products/" + p.getStripeProductId(), f);
         }
         String priceKey = p.getPriceCents() + "|" + p.getCurrency() + "|" + p.getInterval() + "|" + p.getSeatPricing();
@@ -304,6 +363,13 @@ public class BillingService {
         return p.getStripePriceId();
     }
 
+    String productName(SubscriptionPlan p) {
+        if (p.getSalonId() != null) {
+            return salons.findById(p.getSalonId()).map(Salon::getName).orElse("Studio") + " " + p.getName();
+        }
+        return "Vela Muse " + p.getName();
+    }
+
     Map<String, Object> planView(SubscriptionPlan p) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", p.getId());
@@ -322,7 +388,57 @@ public class BillingService {
         m.put("active", Boolean.TRUE.equals(p.getActive()));
         m.put("sortOrder", p.getSortOrder());
         m.put("syncedToStripe", p.getStripePriceId() != null);
+        m.put("salonId", p.getSalonId());
+        m.put("salonName", p.getSalonId() == null ? null : salons.findById(p.getSalonId()).map(Salon::getName).orElse(null));
+        m.put("discountPercent", p.getDiscountPercent() == null ? 0 : p.getDiscountPercent());
+        m.put("waiveDeposit", Boolean.TRUE.equals(p.getWaiveDeposit()));
+        m.put("bookAheadDays", p.getBookAheadDays() == null ? 0 : p.getBookAheadDays());
+        m.put("perksText", p.getPerksText());
+        m.put("perks", perkLines(p));
         return m;
+    }
+
+    /** Everything a client membership gives, as short lines for the apps. */
+    static List<String> perkLines(SubscriptionPlan p) {
+        List<String> out = new ArrayList<>();
+        if (p.getDiscountPercent() != null && p.getDiscountPercent() > 0) out.add(p.getDiscountPercent() + "% off services");
+        if (Boolean.TRUE.equals(p.getWaiveDeposit())) out.add("No deposit when booking");
+        if (p.getBookAheadDays() != null && p.getBookAheadDays() > 0) out.add("Book " + p.getBookAheadDays() + " extra days ahead");
+        if (p.getPerksText() != null) {
+            Arrays.stream(p.getPerksText().split("\\r?\\n")).map(String::trim).filter(x -> !x.isEmpty()).forEach(out::add);
+        }
+        return out;
+    }
+
+    /** The best perks a client has at a studio from their active memberships (platform-wide or that studio's). */
+    public record Perks(int discountPercent, boolean waiveDeposit, int bookAheadDays, List<String> memberships) {
+        public static final Perks NONE = new Perks(0, false, 0, List.of());
+    }
+
+    @Transactional(readOnly = true)
+    public Perks perksFor(Long clientUserId, Long salonId) {
+        if (clientUserId == null) return Perks.NONE;
+        int discount = 0;
+        boolean waive = false;
+        int ahead = 0;
+        List<String> names = new ArrayList<>();
+        int grace = settingsGrace();
+        for (Subscription x : subs.findByOwnerUserIdAndAudience(clientUserId, Audience.CLIENT)) {
+            if (!live(x, grace)) continue;
+            if (x.getAccountSalonId() != null && !x.getAccountSalonId().equals(salonId)) continue;
+            SubscriptionPlan plan = plans.findById(x.getPlanId()).orElse(null);
+            if (plan == null) continue;
+            names.add(plan.getName());
+            discount = Math.max(discount, plan.getDiscountPercent() == null ? 0 : plan.getDiscountPercent());
+            waive = waive || Boolean.TRUE.equals(plan.getWaiveDeposit());
+            ahead = Math.max(ahead, plan.getBookAheadDays() == null ? 0 : plan.getBookAheadDays());
+        }
+        return new Perks(discount, waive, ahead, names);
+    }
+
+    int settingsGrace() {
+        Integer g = settings().getGraceDays();
+        return g == null ? 3 : g;
     }
 
     static List<String> features(SubscriptionPlan p) {
@@ -407,6 +523,16 @@ public class BillingService {
         boolean individualBuyer = role == Role.ROLE_STYLIST || role == Role.ROLE_MANAGER;
         m.put("plans", individualBuyer ? plans(false).stream().filter(x -> x.get("audience") == Audience.INDIVIDUAL).toList() : List.of());
         m.put("schoolPlans", canSchool ? plans(false).stream().filter(x -> x.get("audience") == Audience.SCHOOL).toList() : List.of());
+        if (role == Role.ROLE_CLIENT) {
+            int grace = settingsGrace();
+            m.put("memberships", subs.findByOwnerUserIdAndAudience(p.getUserId(), Audience.CLIENT).stream()
+                    .filter(x -> live(x, grace)).map(this::subView).toList());
+            List<Map<String, Object>> clientPlans = plans(false).stream().filter(x -> x.get("audience") == Audience.CLIENT).toList();
+            m.put("clientPlans", clientPlans.stream().filter(x -> x.get("salonId") == null).toList());
+            // Only studios that take card payments can sell their memberships.
+            m.put("studioPlans", clientPlans.stream()
+                    .filter(x -> x.get("salonId") != null && !studioKey((Long) x.get("salonId")).isEmpty()).toList());
+        }
         if (p.getSalonId() != null && canSchool) m.put("seatsUsed", seatsUsed(p.getSalonId()));
         return m;
     }
@@ -441,6 +567,9 @@ public class BillingService {
         m.put("salonId", s.getSalonId());
         m.put("salonName", s.getSalonId() == null ? null : salons.findById(s.getSalonId()).map(Salon::getName).orElse(null));
         m.put("ownerUserId", s.getOwnerUserId());
+        m.put("accountSalonId", s.getAccountSalonId());
+        m.put("accountSalonName", s.getAccountSalonId() == null ? null
+                : salons.findById(s.getAccountSalonId()).map(Salon::getName).orElse(null));
         m.put("ownerName", s.getOwnerUserId() == null ? null : users.findById(s.getOwnerUserId()).map(User::getFullName).orElse(null));
         m.put("note", s.getNote());
         m.put("createdAt", s.getCreatedAt());
@@ -455,16 +584,29 @@ public class BillingService {
     @Transactional
     public Map<String, Object> checkout(CheckoutRequest r) {
         UserPrincipal p = access.current();
-        String key = platformKey();
-        if (key.isEmpty()) throw new IllegalArgumentException("Payments aren't set up yet. Please ask your admin.");
         SubscriptionPlan plan = plans.findById(r.planId() == null ? -1 : r.planId())
                 .filter(x -> Boolean.TRUE.equals(x.getActive()))
                 .orElseThrow(() -> new IllegalArgumentException("That plan isn't available."));
+        String key = keyFor(plan);
+        if (key.isEmpty()) {
+            throw new IllegalArgumentException(plan.getSalonId() != null
+                    ? "This studio isn't taking online payments yet." : "Payments aren't set up yet. Please ask your admin.");
+        }
         User me = users.findById(p.getUserId()).orElseThrow();
         Long salonId = null;
         int quantity = 1;
         Integer seats = null;
-        if (plan.getAudience() == Audience.INDIVIDUAL) {
+        if (plan.getAudience() == Audience.CLIENT) {
+            if (p.getActiveRole() != Role.ROLE_CLIENT) throw new AccessDeniedException("Memberships are for clients.");
+            int grace = settingsGrace();
+            boolean already = subs.findByOwnerUserIdAndAudience(p.getUserId(), Audience.CLIENT).stream()
+                    .anyMatch(x -> live(x, grace) && Objects.equals(x.getAccountSalonId(), plan.getSalonId()));
+            if (already) {
+                throw new IllegalArgumentException(plan.getSalonId() != null
+                        ? "You already have a membership with this studio. Manage it under Membership."
+                        : "You already have a Vela Muse membership. Manage it under Membership.");
+            }
+        } else if (plan.getAudience() == Audience.INDIVIDUAL) {
             if (p.getActiveRole() != Role.ROLE_STYLIST && p.getActiveRole() != Role.ROLE_MANAGER) {
                 throw new AccessDeniedException("Individual plans are for stylists.");
             }
@@ -490,11 +632,15 @@ public class BillingService {
         f.put("mode", "subscription");
         f.put("line_items[0][price]", priceId);
         f.put("line_items[0][quantity]", String.valueOf(quantity));
-        f.put("success_url", web() + "/payment/return?kind=subscription&session_id={CHECKOUT_SESSION_ID}");
-        f.put("cancel_url", web() + "/app/plan?checkout=canceled");
+        f.put("success_url", web() + "/payment/return?kind=subscription&ref=" + plan.getId() + "&session_id={CHECKOUT_SESSION_ID}");
+        f.put("cancel_url", web() + (plan.getAudience() == Audience.CLIENT ? "/app/membership" : "/app/plan") + "?checkout=canceled");
         f.put("client_reference_id", String.valueOf(p.getUserId()));
         f.put("allow_promotion_codes", "true");
-        String customer = existingCustomer(p.getUserId(), salonId);
+        String customer = plan.getAudience() == Audience.CLIENT
+                ? subs.findByOwnerUserIdAndAudience(p.getUserId(), Audience.CLIENT).stream()
+                .filter(x -> Objects.equals(x.getAccountSalonId(), plan.getSalonId()))
+                .map(Subscription::getStripeCustomerId).filter(Objects::nonNull).findFirst().orElse(null)
+                : existingCustomer(p.getUserId(), salonId);
         if (customer != null) f.put("customer", customer);
         else if (me.getEmail() != null && me.getEmail().contains("@")) f.put("customer_email", me.getEmail());
         Map<String, String> meta = new LinkedHashMap<>();
@@ -503,11 +649,16 @@ public class BillingService {
         meta.put("user_id", String.valueOf(p.getUserId()));
         if (salonId != null) meta.put("salon_id", String.valueOf(salonId));
         if (seats != null) meta.put("seats", String.valueOf(seats));
+        if (plan.getSalonId() != null) meta.put("account_salon_id", String.valueOf(plan.getSalonId()));
         meta.forEach((k, v) -> {
             f.put("metadata[" + k + "]", v);
             f.put("subscription_data[metadata][" + k + "]", v);
         });
-        if (plan.getTrialDays() != null && plan.getTrialDays() > 0 && !hadSubscription(p.getUserId(), salonId, plan.getAudience())) {
+        boolean hadBefore = plan.getAudience() == Audience.CLIENT
+                ? subs.findByOwnerUserIdAndAudience(p.getUserId(), Audience.CLIENT).stream()
+                .anyMatch(x -> Objects.equals(x.getAccountSalonId(), plan.getSalonId()))
+                : hadSubscription(p.getUserId(), salonId, plan.getAudience());
+        if (plan.getTrialDays() != null && plan.getTrialDays() > 0 && !hadBefore) {
             f.put("subscription_data[trial_period_days]", String.valueOf(plan.getTrialDays()));
         }
         JsonNode session = stripe.post(key, "/v1/checkout/sessions", f);
@@ -547,21 +698,46 @@ public class BillingService {
         return Map.of("url", stripe.post(key, "/v1/billing_portal/sessions", f).path("url").asText());
     }
 
+    /** Stripe's billing page for a client's membership (platform-wide, or with one studio). */
+    @Transactional(readOnly = true)
+    public Map<String, Object> membershipPortal(Long accountSalonId) {
+        UserPrincipal p = access.current();
+        String key = keyForAccount(accountSalonId);
+        if (key.isEmpty()) throw new IllegalArgumentException("Payments aren't set up for this membership.");
+        String customer = subs.findByOwnerUserIdAndAudience(p.getUserId(), Audience.CLIENT).stream()
+                .filter(x -> Objects.equals(x.getAccountSalonId(), accountSalonId))
+                .map(Subscription::getStripeCustomerId).filter(Objects::nonNull).findFirst().orElse(null);
+        if (customer == null) throw new IllegalArgumentException("There's no card billing to manage for this membership.");
+        Map<String, String> f = StripeClient.form();
+        f.put("customer", customer);
+        f.put("return_url", web() + "/app/membership");
+        return Map.of("url", stripe.post(key, "/v1/billing_portal/sessions", f).path("url").asText());
+    }
+
     /** After Stripe Checkout: reads the session from Stripe (the truth) and records the subscription. */
     @Transactional
-    public Map<String, Object> verifySubscriptionCheckout(String sessionId) {
+    public Map<String, Object> verifySubscriptionCheckout(String sessionId, String planRef) {
         if (sessionId == null || !sessionId.startsWith("cs_")) throw new IllegalArgumentException("Unknown checkout.");
-        JsonNode session = stripe.get(platformKey(), "/v1/checkout/sessions/" + sessionId);
+        Long planId = longOrNull(planRef);
+        Long account = planId == null ? null : plans.findById(planId).map(SubscriptionPlan::getSalonId).orElse(null);
+        String key = keyForAccount(account);
+        JsonNode session = stripe.get(key, "/v1/checkout/sessions/" + sessionId);
         String subId = session.path("subscription").asText("");
         if (subId.isEmpty()) return Map.of("status", session.path("status").asText("open"), "active", false);
-        Subscription s = syncSubscription(subId);
+        Subscription s = syncSubscription(subId, key, account);
         return Map.of("status", "complete", "active", s != null && live(s, 0), "planName", s == null ? "" : s.getPlanName());
     }
 
     /** Copies one Stripe subscription into our records (creates it the first time). */
     @Transactional
     public Subscription syncSubscription(String stripeSubId) {
-        JsonNode x = stripe.get(platformKey(), "/v1/subscriptions/" + stripeSubId);
+        return syncSubscription(stripeSubId, platformKey(), null);
+    }
+
+    /** Copies one Stripe subscription from the given account (platform, or a studio for its memberships). */
+    @Transactional
+    public Subscription syncSubscription(String stripeSubId, String key, Long accountSalonId) {
+        JsonNode x = stripe.get(key, "/v1/subscriptions/" + stripeSubId);
         JsonNode meta = x.path("metadata");
         Long planId = longOrNull(meta.path("plan_id").asText(null));
         if (planId == null) {
@@ -593,6 +769,7 @@ public class BillingService {
         s.setCurrentPeriodEnd(time(x.path("current_period_end")));
         s.setTrialEnd(time(x.path("trial_end")));
         s.setCancelAtPeriodEnd(x.path("cancel_at_period_end").asBoolean(false));
+        s.setAccountSalonId(accountSalonId);
         s.setStripeCustomerId(x.path("customer").isTextual() ? x.path("customer").asText() : x.path("customer").path("id").asText(null));
         return subs.save(s);
     }
@@ -618,6 +795,17 @@ public class BillingService {
         }
     }
 
+    /** The Stripe subscription an event is about ("" when it isn't about one). */
+    static String subscriptionIdOf(JsonNode event) {
+        JsonNode obj = event.path("data").path("object");
+        return switch (event.path("type").asText()) {
+            case "checkout.session.completed" -> obj.path("subscription").asText("");
+            case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted" -> obj.path("id").asText("");
+            case "invoice.paid", "invoice.payment_failed" -> obj.path("subscription").asText("");
+            default -> "";
+        };
+    }
+
     /** Platform webhook: keeps subscriptions in step with Stripe (renewals, failures, cancellations). */
     @Transactional
     public void platformWebhook(String payload, String signature) {
@@ -625,13 +813,7 @@ public class BillingService {
         if (!StripeClient.validSignature(payload, signature, secret)) throw new IllegalArgumentException("Invalid signature");
         JsonNode event = tools.jackson.databind.json.JsonMapper.builder().build().readTree(payload);
         String type = event.path("type").asText();
-        JsonNode obj = event.path("data").path("object");
-        String subId = switch (type) {
-            case "checkout.session.completed" -> obj.path("subscription").asText("");
-            case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted" -> obj.path("id").asText("");
-            case "invoice.paid", "invoice.payment_failed" -> obj.path("subscription").asText("");
-            default -> "";
-        };
+        String subId = subscriptionIdOf(event);
         if (!subId.isEmpty()) {
             try {
                 syncSubscription(subId);
@@ -667,6 +849,7 @@ public class BillingService {
         } else {
             if (r.userId() == null || users.findById(r.userId()).isEmpty()) throw new IllegalArgumentException("Choose the person.");
             s.setOwnerUserId(r.userId());
+            if (plan.getAudience() == Audience.CLIENT) s.setAccountSalonId(plan.getSalonId());
         }
         if (r.until() != null && !r.until().isBlank()) {
             try {
@@ -688,8 +871,9 @@ public class BillingService {
         if (s.getStripeSubscriptionId() != null) {
             Map<String, String> f = StripeClient.form();
             f.put("cancel_at_period_end", "true");
-            stripe.post(platformKey(), "/v1/subscriptions/" + s.getStripeSubscriptionId(), f);
-            return subView(syncSubscription(s.getStripeSubscriptionId()));
+            String key = keyForAccount(s.getAccountSalonId());
+            stripe.post(key, "/v1/subscriptions/" + s.getStripeSubscriptionId(), f);
+            return subView(syncSubscription(s.getStripeSubscriptionId(), key, s.getAccountSalonId()));
         }
         s.setStatus(Subscription.Status.CANCELED);
         return subView(subs.save(s));

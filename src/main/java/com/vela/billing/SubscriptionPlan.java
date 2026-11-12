@@ -15,8 +15,11 @@ import java.time.LocalDateTime;
 @Builder
 public class SubscriptionPlan {
 
-    /** INDIVIDUAL: a stylist pays. SCHOOL: a school or salon pays for its instructors and students. */
-    public enum Audience { INDIVIDUAL, SCHOOL }
+    /**
+     * INDIVIDUAL: a stylist pays. SCHOOL: a school or salon pays for its instructors and students.
+     * CLIENT: an optional client membership (platform-wide, or a studio's own when salonId is set).
+     */
+    public enum Audience { INDIVIDUAL, SCHOOL, CLIENT }
 
     public enum Interval { MONTH, YEAR }
 
@@ -34,6 +37,7 @@ public class SubscriptionPlan {
     private String description;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
     @Column(nullable = false, length = 12)
     private Audience audience;
 
@@ -68,6 +72,26 @@ public class SubscriptionPlan {
 
     @Column(name = "sort_order")
     private Integer sortOrder;
+
+    /** CLIENT plans only: the studio that sells it (paid into that studio's Stripe). Null = platform plan. */
+    @Column(name = "salon_id")
+    private Long salonId;
+
+    /** CLIENT perks: percent off services booked (0-100). */
+    @Column(name = "discount_percent")
+    private Integer discountPercent;
+
+    /** CLIENT perks: no deposit or prepayment when booking. */
+    @Column(name = "waive_deposit")
+    private Boolean waiveDeposit;
+
+    /** CLIENT perks: extra days members can book ahead. */
+    @Column(name = "book_ahead_days")
+    private Integer bookAheadDays;
+
+    /** CLIENT perks shown as text, one per line (for example "Free blowout every month"). */
+    @Column(name = "perks_text", length = 1000)
+    private String perksText;
 
     @Column(name = "stripe_product_id", length = 80)
     private String stripeProductId;

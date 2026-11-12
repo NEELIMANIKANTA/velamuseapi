@@ -56,8 +56,40 @@ public class BillingController {
     @GetMapping("/booking-preview")
     public ResponseEntity<ApiResponse<Map<String, Object>>> bookingPreview(@RequestParam("salonId") Long salonId,
                                                                           @RequestParam("price") double price) {
-        double amount = studios.amountFor(salonId, price);
-        return ok(Map.of("amount", amount, "required", amount > 0, "deposit", amount > 0 && studios.isDeposit(salonId)), "Payment preview");
+        BillingService.Perks perks = billing.perksFor(access.current().getUserId(), salonId);
+        double memberPrice = perks.discountPercent() > 0 ? Math.round(price * (100 - perks.discountPercent())) / 100.0 : price;
+        double amount = perks.waiveDeposit() ? 0 : studios.amountFor(salonId, memberPrice);
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("amount", amount);
+        m.put("required", amount > 0);
+        m.put("deposit", amount > 0 && studios.isDeposit(salonId));
+        m.put("listPrice", price);
+        m.put("memberPrice", memberPrice);
+        m.put("discountPercent", perks.discountPercent());
+        m.put("depositWaived", perks.waiveDeposit() && studios.amountFor(salonId, memberPrice) > 0);
+        m.put("memberships", perks.memberships());
+        return ok(m, "Payment preview");
+    }
+
+    /** The signed-in client's membership perks at a studio. */
+    @GetMapping("/member-perks")
+    public ResponseEntity<ApiResponse<BillingService.Perks>> memberPerks(@RequestParam(value = "salonId", required = false) Long salonId) {
+        return ok(billing.perksFor(access.current().getUserId(), salonId), "Member perks");
+    }
+
+    /** A studio's client memberships, for its manager (or an admin). */
+    @GetMapping("/studio-plans")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> studioPlans(@RequestParam("salonId") Long salonId) {
+        return ok(billing.studioPlans(salonId), "Studio memberships");
+    }
+
+    public record MembershipPortalRequest(Long salonId) {
+    }
+
+    /** Stripe's billing page for one of the client's memberships. */
+    @PostMapping("/portal/membership")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> membershipPortal(@RequestBody(required = false) MembershipPortalRequest r) {
+        return ok(billing.membershipPortal(r == null ? null : r.salonId()), "Billing page");
     }
 
     /** "Pay now" for a booking still waiting for payment. */
@@ -106,19 +138,19 @@ public class BillingController {
     }
 
     @PostMapping("/plans")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> createPlan(@RequestBody BillingService.PlanRequest r) {
         return ok(billing.savePlan(null, r), "Plan created");
     }
 
     @PutMapping("/plans/{id}")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> updatePlan(@PathVariable("id") Long id, @RequestBody BillingService.PlanRequest r) {
         return ok(billing.savePlan(id, r), "Plan saved");
     }
 
     @DeleteMapping("/plans/{id}")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> deletePlan(@PathVariable("id") Long id) {
         return ok(billing.deletePlan(id), "Plan removed");
     }

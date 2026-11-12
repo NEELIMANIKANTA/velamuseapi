@@ -69,6 +69,14 @@ public class Booking {
     @Column(length = 500)
     private String notes;
 
+    /** Member discount applied to the price (percent), when the client had a membership. */
+    @Column(name = "member_discount_percent")
+    private Integer memberDiscountPercent;
+
+    /** The service's price before the member discount. */
+    @Column(name = "list_price")
+    private Double listPrice;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 12)
     @Builder.Default

@@ -89,7 +89,9 @@ public class StudioPaymentService {
         m.put("depositType", s.getDepositType() == null ? StudioPaymentSettings.DepositType.FIXED : s.getDepositType());
         m.put("depositValue", s.getDepositValue());
         m.put("webhookUrl", billing.webhookUrl("/api/v1/public/stripe/studio/" + salon.getSalonId()));
-        m.put("webhookEvents", List.of("checkout.session.completed", "checkout.session.expired"));
+        m.put("webhookEvents", List.of("checkout.session.completed", "checkout.session.expired",
+                "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
+                "invoice.paid", "invoice.payment_failed"));
         m.put("updatedAt", s.getUpdatedAt());
         return m;
     }
@@ -255,6 +257,16 @@ public class StudioPaymentService {
         if (!StripeClient.validSignature(payload, signature, secret)) throw new IllegalArgumentException("Invalid signature");
         JsonNode event = tools.jackson.databind.json.JsonMapper.builder().build().readTree(payload);
         JsonNode obj = event.path("data").path("object");
+        String subId = BillingService.subscriptionIdOf(event);
+        if (!subId.isEmpty()) {
+            // A client membership sold by this studio.
+            try {
+                billing.syncSubscription(subId, key(salonId), salonId);
+            } catch (StripeException e) {
+                log.warn("Could not sync studio membership from webhook: {}", e.getMessage());
+            }
+            return;
+        }
         String bookingId = obj.path("metadata").path("booking_id").asText("");
         if (bookingId.isEmpty()) return;
         bookings.findById(bookingId).filter(b -> Objects.equals(b.getSalonId(), salonId)).ifPresent(b -> {

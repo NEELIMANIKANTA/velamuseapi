@@ -10,4 +10,6 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, Long
     java.util.Optional<Subscription> findFirstByStripeSubscriptionId(String stripeSubscriptionId);
 
     java.util.List<Subscription> findAllByOrderByIdDesc();
+
+    java.util.List<Subscription> findByOwnerUserIdAndAudience(Long ownerUserId, SubscriptionPlan.Audience audience);
 }

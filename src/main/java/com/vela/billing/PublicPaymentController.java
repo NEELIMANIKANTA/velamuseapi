@@ -29,7 +29,7 @@ public class PublicPaymentController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> verify(@RequestBody VerifyRequest r) {
         Map<String, Object> out = "booking".equals(r.kind())
                 ? studios.verify(r.ref(), r.sessionId())
-                : billing.verifySubscriptionCheckout(r.sessionId());
+                : billing.verifySubscriptionCheckout(r.sessionId(), r.ref());
         return ResponseEntity.ok(ApiResponse.ok(out, "Payment checked"));
     }
 

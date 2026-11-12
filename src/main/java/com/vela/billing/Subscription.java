@@ -32,6 +32,7 @@ public class Subscription {
     private String planName;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
     @Column(nullable = false, length = 12)
     private SubscriptionPlan.Audience audience;
 
@@ -60,6 +61,10 @@ public class Subscription {
     /** When a renewal first failed (for the grace period). */
     @Column(name = "past_due_since")
     private LocalDateTime pastDueSince;
+
+    /** Which Stripe account bills it: null = the platform account, otherwise that studio's account. */
+    @Column(name = "account_salon_id")
+    private Long accountSalonId;
 
     @Column(name = "stripe_customer_id", length = 80)
     private String stripeCustomerId;
