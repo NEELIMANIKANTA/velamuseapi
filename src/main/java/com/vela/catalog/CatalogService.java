@@ -647,8 +647,9 @@ public class CatalogService {
         return aStart.isBefore(bEnd) && bStart.isBefore(aEnd);
     }
 
+    /** rescheduleOf: the booking this one replaces (the old visit is cancelled once the new one is confirmed). */
     public record BookingInput(Long serviceId, LocalDate date, String startTime, Long stylistId, Long salonId,
-                               String clientName, String clientPhone, String notes) {}
+                               String clientName, String clientPhone, String notes, String rescheduleOf) {}
 
     @Transactional
     public Map<String, Object> book(BookingInput in) {
@@ -733,6 +734,17 @@ public class CatalogService {
             clientPhone = in.clientPhone() != null ? in.clientPhone() : me.getPhone();
         }
 
+        Booking moving = null;
+        if (in.rescheduleOf() != null && !in.rescheduleOf().isBlank()) {
+            moving = bookings.findById(in.rescheduleOf().trim())
+                    .orElseThrow(() -> new IllegalArgumentException("The visit you're moving wasn't found"));
+            boolean mine = Objects.equals(moving.getClientUserId(), p.getUserId());
+            boolean staffHere = isAdmin(p) || (staff && Objects.equals(moving.getSalonId(), p.getSalonId()));
+            if (!mine && !staffHere) throw new AccessDeniedException("You can't move this visit");
+            if (moving.getStatus() == Booking.Status.CANCELLED) throw new IllegalArgumentException("The visit you're moving was cancelled");
+            if (moving.getStatus() == Booking.Status.COMPLETED) throw new IllegalArgumentException("A completed visit can't be moved");
+        }
+
         Salon salon = salonId != null ? salons.findById(salonId).orElse(null) : null;
         double listPrice = s.getDiscountPrice() != null ? s.getDiscountPrice() : s.getPrice();
         // Membership perks of the client the visit is for (platform-wide or this studio's).
@@ -750,6 +762,7 @@ public class CatalogService {
                 .id("BK-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(Locale.ROOT))
                 .serviceId(s.getId()).serviceName(s.getName()).price(price).durationMinutes(s.getDurationMinutes())
                 .listPrice(perks.discountPercent() > 0 ? listPrice : null)
+                .rescheduledFrom(moving != null ? moving.getId() : null)
                 .memberDiscountPercent(perks.discountPercent() > 0 ? perks.discountPercent() : null)
                 .clientUserId(clientId).clientName(clientName).clientPhone(clientPhone)
                 .salonId(salonId).salonName(salon != null ? salon.getName() : null)
@@ -792,14 +805,50 @@ public class CatalogService {
                 w.setStatus(WaitlistEntry.Status.BOOKED);
                 waitlist.save(w);
             });
+        }
+        String paid = "PAID".equals(b.getPaymentStatus()) && b.getAmountDue() != null
+                ? String.format(java.util.Locale.US, " Paid $%.2f.", b.getAmountDue()) : "";
+        Booking old = b.getRescheduledFrom() == null ? null : bookings.findById(b.getRescheduledFrom()).orElse(null);
+        if (old != null) {
+            String oldWhen = whenText(old);
+            // The old time is freed now that the new one is confirmed (a paid reschedule waits for the payment).
+            if (old.getStatus() != Booking.Status.CANCELLED && old.getStatus() != Booking.Status.COMPLETED) {
+                old.setStatus(Booking.Status.CANCELLED);
+                old.setCancelledAt(LocalDateTime.now());
+                old.setCancelledByUserId(b.getCreatedByUserId());
+                bookings.save(old);
+                offerOpening(old);
+            }
+            if (clientId != null) {
+                notifier.inbox(clientId, "BOOKING", "Booking rescheduled",
+                        serviceName + " at " + nz(b.getSalonName(), "the salon") + " moved from " + oldWhen + " to " + when + "." + paid,
+                        "bookings");
+            }
+            notifyStylistsOfMove(old, b, serviceName, clientName, oldWhen, when);
+            return;
+        }
+        if (clientId != null) {
             notifier.inbox(clientId, "BOOKING", "Booking confirmed",
-                    serviceName + " at " + nz(b.getSalonName(), "the salon") + ", " + when + "."
-                            + ("PAID".equals(b.getPaymentStatus()) && b.getAmountDue() != null
-                            ? String.format(java.util.Locale.US, " Paid $%.2f.", b.getAmountDue()) : ""), "bookings");
+                    serviceName + " at " + nz(b.getSalonName(), "the salon") + ", " + when + "." + paid, "bookings");
         }
         if (stylistId != null && !Objects.equals(stylistId, b.getCreatedByUserId())) {
             notifier.inbox(stylistId, "BOOKING", "New booking",
                     clientName + " booked " + serviceName + " for " + when + ".", "calendar");
+        }
+    }
+
+    /** A moved visit: the stylist(s) hear about it once (old and new stylist, when they differ). */
+    private void notifyStylistsOfMove(Booking old, Booking b, String serviceName, String clientName, String oldWhen, String when) {
+        Long actor = b.getCreatedByUserId();
+        Long newStylist = b.getStylistId();
+        Long oldStylist = old.getStylistId();
+        if (newStylist != null && !Objects.equals(newStylist, actor)) {
+            notifier.inbox(newStylist, "BOOKING", "Visit moved",
+                    clientName + " moved " + serviceName + " from " + oldWhen + " to " + when + ".", "calendar");
+        }
+        if (oldStylist != null && !Objects.equals(oldStylist, newStylist) && !Objects.equals(oldStylist, actor)) {
+            notifier.inbox(oldStylist, "BOOKING", "Visit moved",
+                    clientName + " moved " + serviceName + " on " + oldWhen + " to another stylist.", "calendar");
         }
     }
 
@@ -892,6 +941,12 @@ public class CatalogService {
                 notifier.inbox(saved.getStylistId(), "BOOKING", reschedule ? "Visit moved" : "Booking cancelled",
                         saved.getClientName() + (reschedule ? " moved " : " cancelled ") + saved.getServiceName()
                                 + " on " + when + (saved.isLateCancel() ? " (late cancellation)." : "."), "calendar");
+            }
+            if (ownClient && !reschedule) {
+                notifier.inbox(saved.getClientUserId(), "BOOKING", "Booking cancelled",
+                        "You cancelled " + saved.getServiceName() + " at " + nz(saved.getSalonName(), "the salon") + " on " + when + "."
+                                + (saved.isLateCancel() ? " This was inside the studio's cancellation window, so it counts as a late cancellation." : ""),
+                        "bookings");
             }
             if (!ownClient && saved.getClientUserId() != null) {
                 notifier.send(saved.getClientUserId(), "BOOKING", "Your visit was cancelled",

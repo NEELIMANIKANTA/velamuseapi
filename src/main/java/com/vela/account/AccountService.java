@@ -66,7 +66,7 @@ public class AccountService {
 
     // ------------------------------------------------------------------ text messages
 
-    public record MessagingInput(String phone, Boolean reminders, Boolean offers) {}
+    public record MessagingInput(String phone, Boolean reminders, Boolean offers, String countryCode) {}
 
     @Transactional(readOnly = true)
     public Map<String, Object> messaging(Long userId) {
@@ -80,13 +80,22 @@ public class AccountService {
     @Transactional
     public Map<String, Object> saveMessaging(Long userId, MessagingInput in) {
         User u = user(userId);
+        if (in.countryCode() != null && !in.countryCode().isBlank()) {
+            String cc = "+" + in.countryCode().replaceAll("\\D", "");
+            if (!cc.matches("\\+[1-9]\\d{0,3}")) throw new IllegalArgumentException("Choose a country code");
+            u.setCountryCode(cc);
+        }
         if (in.phone() != null) {
             String trimmed = in.phone().trim();
             if (trimmed.isEmpty()) {
                 u.setPhone(null);
             } else {
                 String e164 = SmsSender.toE164(u.getCountryCode(), trimmed);
-                if (e164 == null) throw new IllegalArgumentException("Enter a 10-digit US mobile number, like (415) 555-0134");
+                if (e164 == null) {
+                    throw new IllegalArgumentException("+1".equals(u.getCountryCode())
+                            ? "Enter a 10-digit US or Canada mobile number, like (415) 555-0134"
+                            : "Enter a valid mobile number for " + u.getCountryCode());
+                }
                 u.setPhone(trimmed);
             }
         }
@@ -115,6 +124,7 @@ public class AccountService {
     private Map<String, Object> messagingJson(User u) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("phone", u.getPhone());
+        m.put("countryCode", u.getCountryCode() == null || u.getCountryCode().isBlank() ? "+1" : u.getCountryCode());
         m.put("reminders", u.wantsSmsReminders());
         m.put("offers", u.wantsSmsOffers());
         m.put("consentAt", u.getSmsConsentAt());

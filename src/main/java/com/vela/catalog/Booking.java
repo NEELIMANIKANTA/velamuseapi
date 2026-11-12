@@ -73,6 +73,10 @@ public class Booking {
     @Column(name = "member_discount_percent")
     private Integer memberDiscountPercent;
 
+    /** When this visit replaces an earlier one (a reschedule): the earlier booking's id. */
+    @Column(name = "rescheduled_from", length = 32)
+    private String rescheduledFrom;
+
     /** The service's price before the member discount. */
     @Column(name = "list_price")
     private Double listPrice;
