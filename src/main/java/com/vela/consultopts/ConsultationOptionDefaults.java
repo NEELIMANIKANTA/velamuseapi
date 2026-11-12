@@ -33,6 +33,8 @@ public final class ConsultationOptionDefaults {
     /** Items the apps depend on, by list key. */
     public static final Map<String, Set<String>> LOCKED = Map.of(
             "lifestyle.men.hairLength", Set.of("Long Hair / Man Bun"),
+            "inspiration.finish", Set.of("Natural / air-dried finish", "Styled with heat (blowout, curls or straightened)", "Wet set or roller set"),
+            "texture.damage", Set.of("Moderate (breakage or weak elasticity)", "Severe (gummy or snapping strands)"),
             "history.treatments", Set.of("Box Dark Dye (6-12 months ago)", "Henna or Herbal Plant Compound",
                     "Virgin Hair (Zero Chemical History)"));
 
@@ -75,6 +77,14 @@ public final class ConsultationOptionDefaults {
         m.put("inspiration.dislikes.men", new Def("Disliked in the inspiration photos", 3, "men", false,
                 labels("Sharp Square Lineup", "Thinning Crown Exposure", "Overly High Fade", "Patchy Cheeks", "Greasy Finish")));
 
+        m.put("inspiration.finish", new Def("How the inspiration photo is finished", 3, "all", false,
+                labels("Natural / air-dried finish", "Styled with heat (blowout, curls or straightened)", "Wet set or roller set")));
+        m.put("men.fadeHeight", new Def("Fade height", 2, "men", false, labels("Low", "Mid", "High")));
+        m.put("men.fadeStart", new Def("Where the fade starts", 2, "men", false,
+                labels("At the hairline (skin)", "Just above the ear", "At the temple", "Below the crown")));
+        m.put("men.neckline", new Def("Neckline", 2, "men", false, labels("Tapered", "Blocked (squared)", "Rounded")));
+        m.put("men.guards", new Def("Clipper guard sizes", 2, "men", false,
+                labels("0 (skin)", "0.5", "1", "1.5", "2", "3", "4", "5", "6", "7", "8", "Scissor only")));
         m.put("lifestyle.men.hairLength", new Def("Hair length profile", 4, "men", false,
                 labels("Short Fade / Taper", "Medium Texture / Crop", "Long Hair / Man Bun")));
         m.put("lifestyle.men.manBunFrequency", new Def("Man bun frequency", 4, "men", false,
@@ -107,6 +117,13 @@ public final class ConsultationOptionDefaults {
                 new Item("Chemical Relaxer / Japanese Straightening", "Critical", "Sodium hydroxide or thioglycolate bonds; high risk of chemical shear if bleached"),
                 new Item("Virgin Hair (Zero Chemical History)", "Safe", "Intact cuticle and natural cortex; predictable lift and processing time"))));
 
+        m.put("texture.curlPattern", new Def("Natural texture", 6, "all", false,
+                labels("Straight (Type 1)", "Wavy (2A to 2C)", "Curly (3A to 3C)", "Coily (4A to 4C)")));
+        m.put("texture.damage", new Def("Current damage", 6, "all", false,
+                labels("Healthy", "Mild (some dryness or split ends)", "Moderate (breakage or weak elasticity)",
+                        "Severe (gummy or snapping strands)")));
+        m.put("texture.heatHistory", new Def("Heat use", 6, "all", false,
+                labels("Rarely uses heat", "Heat styles weekly", "Heat styles daily", "Recent heat damage")));
         m.put("assessment.porosity", new Def("Cuticle porosity", 6, "all", false,
                 labels("Low (Resistant)", "Medium (Balanced)", "High (Porous / Over-processed)")));
         m.put("assessment.density", new Def("Hair strand density", 6, "all", false,

@@ -52,6 +52,7 @@ public class CatalogService {
     private final WaitlistRepository waitlist;
     private final com.vela.notify.Notifier notifier;
     private final com.vela.billing.StudioPaymentService studioPayments;
+    private final com.vela.features.FeatureService features;
 
     /** Default hours before a visit inside which a client cancellation counts as late. */
     static final int DEFAULT_CANCEL_WINDOW_HOURS = 24;
@@ -671,6 +672,9 @@ public class CatalogService {
             throw new IllegalArgumentException("The salon is open " + hours.open() + " to " + hours.close() + " that day");
         }
         boolean staff = isStaff(p);
+        if (!staff && !features.bookingOn()) {
+            throw new IllegalArgumentException("Online booking isn't available right now. Please contact the studio.");
+        }
         if (staff && !isAdmin(p) && !Objects.equals(salonId, p.getSalonId())) {
             throw new AccessDeniedException("Staff can only book for their own salon");
         }
@@ -1063,6 +1067,7 @@ public class CatalogService {
 
     @Transactional
     public Map<String, Object> addReview(String bookingId, Integer rating, String text) {
+        if (!features.reviewsOn()) throw new IllegalArgumentException("Reviews aren't available right now.");
         UserPrincipal p = access.current();
         Booking b = bookings.findById(bookingId).orElseThrow(() -> new IllegalArgumentException("Booking not found"));
         if (!Objects.equals(b.getClientUserId(), p.getUserId())) throw new AccessDeniedException("You can only review your own visits");

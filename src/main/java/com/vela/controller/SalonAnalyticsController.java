@@ -186,6 +186,8 @@ public class SalonAnalyticsController {
             } catch (JacksonException e) {
                 return null;
             }
+            // Students' practice consultations with a sample client never count in salon analytics.
+            if (Boolean.TRUE.equals(p.get("practice"))) return null;
             LocalDateTime utc = r.getSignedAt() != null ? r.getSignedAt() : r.getCreatedAt();
             if (utc == null) return null;
             LocalDate day = utc.atZone(ZoneOffset.UTC).withZoneSameInstant(zone).toLocalDate();
