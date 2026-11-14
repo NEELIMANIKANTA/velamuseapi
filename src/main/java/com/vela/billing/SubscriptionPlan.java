@@ -21,6 +21,13 @@ public class SubscriptionPlan {
      */
     public enum Audience { INDIVIDUAL, SCHOOL, CLIENT }
 
+    /** Stored as plain text (no database list of allowed values). */
+    public static class AudienceText extends com.vela.config.EnumText<Audience> {
+        public AudienceText() {
+            super(Audience.class);
+        }
+    }
+
     public enum Interval { MONTH, YEAR }
 
     /** FLAT: one price, up to seatLimit people. PER_SEAT: price per person. */
@@ -36,8 +43,7 @@ public class SubscriptionPlan {
     @Column(length = 400)
     private String description;
 
-    @Enumerated(EnumType.STRING)
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
+    @Convert(converter = AudienceText.class)
     @Column(nullable = false, length = 12)
     private Audience audience;
 

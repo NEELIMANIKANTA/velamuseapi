@@ -31,8 +31,7 @@ public class Subscription {
     @Column(name = "plan_name", length = 80)
     private String planName;
 
-    @Enumerated(EnumType.STRING)
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
+    @Convert(converter = SubscriptionPlan.AudienceText.class)
     @Column(nullable = false, length = 12)
     private SubscriptionPlan.Audience audience;
 

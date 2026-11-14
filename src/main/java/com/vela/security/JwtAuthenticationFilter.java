@@ -37,6 +37,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             } catch (UsernameNotFoundException ignored) {
                 // Account deleted (or email changed) since the token was issued: treat as signed out.
             }
+            // A sign-in from before a password reset no longer works.
+            if (userDetails instanceof UserPrincipal up && up.getPasswordChangedAt() != null) {
+                java.util.Date issued = tokenProvider.getClaims(token).getIssuedAt();
+                java.time.Instant changed = up.getPasswordChangedAt().atZone(java.time.ZoneId.systemDefault()).toInstant();
+                if (issued == null || issued.toInstant().plusSeconds(1).isBefore(changed)) userDetails = null;
+            }
             // A deactivated or deleted account can't keep using an old token.
             if (userDetails != null && userDetails.isEnabled()) {
                 UsernamePasswordAuthenticationToken authentication =

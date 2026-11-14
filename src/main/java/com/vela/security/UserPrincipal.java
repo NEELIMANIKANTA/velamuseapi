@@ -22,6 +22,7 @@ public class UserPrincipal implements UserDetails {
     private final Set<Role> roles;
     private final Role activeRole;
     private final boolean active;
+    private final java.time.LocalDateTime passwordChangedAt;
     private final Collection<? extends GrantedAuthority> authorities;
 
     public UserPrincipal(User user) {
@@ -34,6 +35,7 @@ public class UserPrincipal implements UserDetails {
         this.activeRole = user.getActiveRole() != null ? user.getActiveRole() :
                 (user.getRoles() != null && !user.getRoles().isEmpty() ? user.getRoles().iterator().next() : Role.ROLE_CLIENT);
         this.active = user.isActive();
+        this.passwordChangedAt = user.getPasswordChangedAt();
         this.authorities = user.getRoles() != null
                 ? user.getRoles().stream()
                 .map(r -> new SimpleGrantedAuthority(r.name()))

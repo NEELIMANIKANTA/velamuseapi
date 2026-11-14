@@ -142,6 +142,10 @@ public class User {
     @Column(name = "deleted_at")
     private LocalDateTime deletedAt;
 
+    /** When the password was last reset; sign-ins from before this stop working (other devices are signed out). */
+    @Column(name = "password_changed_at")
+    private LocalDateTime passwordChangedAt;
+
     public boolean wantsSmsReminders() {
         return Boolean.TRUE.equals(smsReminders);
     }

@@ -19,6 +19,13 @@ public class HomeBanner {
     /** What tapping the slide's button opens. */
     public enum LinkType { NONE, SERVICE, PACKAGE, MEMBERSHIP, BOOK, URL }
 
+    /** Stored as plain text (no database list of allowed values). */
+    public static class LinkTypeText extends com.vela.config.EnumText<LinkType> {
+        public LinkTypeText() {
+            super(LinkType.class);
+        }
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -38,8 +45,7 @@ public class HomeBanner {
     @Column(name = "button_text", length = 30)
     private String buttonText;
 
-    @Enumerated(EnumType.STRING)
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
+    @Convert(converter = LinkTypeText.class)
     @Column(name = "link_type", length = 12)
     private LinkType linkType;
 

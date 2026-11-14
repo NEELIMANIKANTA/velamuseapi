@@ -20,6 +20,13 @@ public class PackagePurchase {
     /** PENDING = waiting for payment; ACTIVE = can be used; USED_UP; EXPIRED; CANCELED (payment never finished). */
     public enum Status { PENDING, ACTIVE, USED_UP, EXPIRED, CANCELED }
 
+    /** Stored as plain text (no database list of allowed values). */
+    public static class StatusText extends com.vela.config.EnumText<Status> {
+        public StatusText() {
+            super(Status.class);
+        }
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -37,8 +44,7 @@ public class PackagePurchase {
     @Column(name = "salon_id")
     private Long salonId;
 
-    @Enumerated(EnumType.STRING)
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
+    @Convert(converter = StatusText.class)
     @Column(nullable = false, length = 10)
     private Status status;
 

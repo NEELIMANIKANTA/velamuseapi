@@ -20,6 +20,13 @@ public class ServicePackage {
 
     public enum Kind { BUNDLE, PREPAID }
 
+    /** Stored as plain text (no database list of allowed values). */
+    public static class KindText extends com.vela.config.EnumText<Kind> {
+        public KindText() {
+            super(Kind.class);
+        }
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -36,8 +43,7 @@ public class ServicePackage {
     @Column(name = "image_url", length = 500)
     private String imageUrl;
 
-    @Enumerated(EnumType.STRING)
-    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.VARCHAR)
+    @Convert(converter = KindText.class)
     @Column(nullable = false, length = 10)
     private Kind kind;
 

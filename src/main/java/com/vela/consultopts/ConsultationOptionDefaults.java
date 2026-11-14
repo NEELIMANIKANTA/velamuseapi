@@ -35,7 +35,7 @@ public final class ConsultationOptionDefaults {
             "lifestyle.men.hairLength", Set.of("Long Hair / Man Bun"),
             "inspiration.finish", Set.of("Natural / air-dried finish", "Styled with heat (blowout, curls or straightened)", "Wet set or roller set"),
             "color.pastColor", Set.of("Box dye", "Henna or metallic dye", "Previously lightened"),
-            "color.condition", Set.of("Porous", "Damaged"),
+            "color.condition", Set.of("Porous", "Damaged", "Over-processed", "Fragile (breakage risk)"),
             "color.testPieceResult", Set.of("Lifted as expected", "Uneven lift", "Damage or breakage", "Skin or scalp reaction"),
             "texture.damage", Set.of("Moderate (breakage or weak elasticity)", "Severe (gummy or snapping strands)"),
             "history.treatments", Set.of("Box Dark Dye (6-12 months ago)", "Henna or Herbal Plant Compound",
@@ -131,7 +131,7 @@ public final class ConsultationOptionDefaults {
                 labels("Zone 1 · Roots (first inch from the scalp)", "Zone 2 · Mid-lengths", "Zone 3 · Ends")));
         m.put("color.pastColor", new Def("Past color in a zone", 6, "all", false,
                 labels("Virgin (never colored)", "Previously colored", "Previously lightened", "Box dye", "Henna or metallic dye")));
-        m.put("color.condition", new Def("Zone condition", 6, "all", false, labels("Healthy", "Dry", "Porous", "Damaged")));
+        m.put("color.condition", new Def("Zone condition", 6, "all", false, labels("Healthy", "Dry", "Porous", "Damaged", "Over-processed", "Fragile (breakage risk)")));
         m.put("color.developer", new Def("Developer", 6, "all", false, labels("10 vol", "20 vol", "30 vol", "40 vol")));
         m.put("color.applicationOrder", new Def("Application order", 6, "all", false,
                 labels("Roots, then mid-lengths, then ends", "Mid-lengths and ends first, roots last", "Mid-lengths, then ends, then roots")));

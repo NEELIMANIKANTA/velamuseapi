@@ -58,6 +58,7 @@ public class AccountService {
     private final LessonAssignmentRepository assignments;
     private final VideoAssetRepository videos;
     private final VideoStore videoStore;
+    private final com.vela.home.InspirationService inspiration;
     private final NotificationRepository notifications;
     private final com.vela.notify.PushTokenRepository pushTokens;
     private final AuditLogService audit;
@@ -324,6 +325,7 @@ public class AccountService {
         }
         reviews.deleteAll(reviews.findByClientUserId(userId));
         waitlist.deleteForClient(userId);
+        inspiration.deleteAllFor(userId);
 
         // Consultations as the client: unsigned drafts go; signed records stay with the salon.
         for (ConsultationRecord c : consultations.findByClientEmailIgnoreCaseOrderByCreatedAtDesc(email)) {

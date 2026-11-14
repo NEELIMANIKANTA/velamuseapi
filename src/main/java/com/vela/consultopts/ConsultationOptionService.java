@@ -34,7 +34,7 @@ public class ConsultationOptionService {
         List<Map<String, Object>> lists = new ArrayList<>();
         ConsultationOptionDefaults.LISTS.forEach((key, def) -> {
             ConsultationOptionList row = saved.get(key);
-            List<Item> items = row == null ? def.items() : parse(row.getItemsJson(), def);
+            List<Item> items = row == null ? def.items() : withLocked(key, parse(row.getItemsJson(), def), def);
             lists.add(view(key, def, items, row));
         });
         return Map.of("lists", lists);
@@ -63,6 +63,17 @@ public class ConsultationOptionService {
         Def def = ConsultationOptionDefaults.LISTS.get(key);
         if (def == null) throw new IllegalArgumentException("Unknown consultation list: " + key);
         return def;
+    }
+
+    /** Adds any locked choice missing from an admin's saved list (for example one added in a later version). */
+    private static List<Item> withLocked(String key, List<Item> items, Def def) {
+        List<Item> out = new ArrayList<>(items);
+        for (String locked : ConsultationOptionDefaults.LOCKED.getOrDefault(key, Set.of())) {
+            if (out.stream().noneMatch(i -> i.label().equals(locked))) {
+                def.items().stream().filter(i -> i.label().equals(locked)).findFirst().ifPresent(out::add);
+            }
+        }
+        return out;
     }
 
     private List<Item> parse(String text, Def def) {
