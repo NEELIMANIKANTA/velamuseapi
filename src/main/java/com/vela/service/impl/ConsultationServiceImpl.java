@@ -223,6 +223,8 @@ public class ConsultationServiceImpl implements ConsultationService {
             "status", "assignedChairNumber", "durationMinutes", "stylistConclusion",
             // display date/time of the visit; the official signing time is signedAt on the record
             "date", "time",
+            // the catalog service the visit was booked as (used to book the next visit; added after signing on older records)
+            "serviceId",
             // server-provided, never part of the agreement
             "locked", "signedAt", "signedByName", "clientSignerName", "contentHash");
 

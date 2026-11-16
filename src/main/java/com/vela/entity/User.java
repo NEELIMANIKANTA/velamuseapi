@@ -127,6 +127,10 @@ public class User {
     @Column(name = "sms_offers")
     private Boolean smsOffers;
 
+    /** A weekly tip from the person's care plan, in the app only (never by text). */
+    @Column(name = "weekly_tips")
+    private Boolean weeklyTips;
+
     /** When the person last turned a text option on, and for which number (proof of consent). */
     @Column(name = "sms_consent_at")
     private LocalDateTime smsConsentAt;
@@ -152,6 +156,10 @@ public class User {
 
     public boolean wantsSmsOffers() {
         return Boolean.TRUE.equals(smsOffers);
+    }
+
+    public boolean wantsWeeklyTips() {
+        return Boolean.TRUE.equals(weeklyTips);
     }
 
     @PrePersist

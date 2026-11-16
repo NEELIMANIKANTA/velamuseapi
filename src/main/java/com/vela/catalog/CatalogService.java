@@ -56,6 +56,7 @@ public class CatalogService {
     private final com.vela.billing.BillingService billing;
     private final com.vela.home.HomeContentService homeContent;
     private final com.vela.home.PackagePurchaseService packagePurchases;
+    private final com.vela.repository.ConsultationRecordRepository consultations;
 
     /** How far ahead clients can book; members of a plan with "book ahead" get more. */
     static final int CLIENT_BOOKING_DAYS = 90;
@@ -83,7 +84,7 @@ public class CatalogService {
         return isAdmin(p) || isManager(p) || isStylist(p);
     }
 
-    ZoneId zoneOf(Long salonId) {
+    public ZoneId zoneOf(Long salonId) {
         Salon s = salonId != null ? salons.findById(salonId).orElse(null) : null;
         return ZoneId.of(UsTimeZones.orDefault(s != null ? s.getTimeZone() : null));
     }
@@ -666,7 +667,7 @@ public class CatalogService {
      */
     public record BookingInput(Long serviceId, LocalDate date, String startTime, Long stylistId, Long salonId,
                                String clientName, String clientPhone, String notes, String rescheduleOf,
-                               Long packageId, Long packagePurchaseId) {}
+                               Long packageId, Long packagePurchaseId, String clientEmail, String consultationId) {}
 
     @Transactional
     public Map<String, Object> book(BookingInput in) {
@@ -740,11 +741,19 @@ public class CatalogService {
             }
         }
 
-        // Client
+        // Client: staff can book for a client with an account (by email), or for a walk-in (name and phone).
         Long clientId;
         String clientName;
         String clientPhone;
-        if (staff && in.clientName() != null && !in.clientName().isBlank()) {
+        boolean byEmail = staff && in.clientEmail() != null && !in.clientEmail().isBlank();
+        User forClient = byEmail ? users.findByEmail(in.clientEmail().trim().toLowerCase(Locale.ROOT)).orElse(null) : null;
+        if (forClient != null) {
+            clientId = forClient.getUserId();
+            clientName = forClient.getFullName();
+            clientPhone = in.clientPhone() != null && !in.clientPhone().isBlank() ? in.clientPhone() : forClient.getPhone();
+        } else if (byEmail && (in.clientName() == null || in.clientName().isBlank())) {
+            throw new IllegalArgumentException("Enter the client's name");
+        } else if (staff && in.clientName() != null && !in.clientName().isBlank()) {
             clientId = null;
             clientName = in.clientName().trim();
             clientPhone = in.clientPhone();
@@ -764,6 +773,17 @@ public class CatalogService {
             if (!mine && !staffHere) throw new AccessDeniedException("You can't move this visit");
             if (moving.getStatus() == Booking.Status.CANCELLED) throw new IllegalArgumentException("The visit you're moving was cancelled");
             if (moving.getStatus() == Booking.Status.COMPLETED) throw new IllegalArgumentException("A completed visit can't be moved");
+        }
+
+        String consultationId = null;
+        if (in.consultationId() != null && !in.consultationId().isBlank()) {
+            if (!staff) throw new AccessDeniedException("Only salon staff can book from a consultation");
+            var c = consultations.findById(in.consultationId().trim())
+                    .orElseThrow(() -> new IllegalArgumentException("Consultation not found"));
+            if (!isAdmin(p) && !Objects.equals(c.getSalonId(), salonId)) {
+                throw new AccessDeniedException("That consultation belongs to another salon");
+            }
+            consultationId = c.getId();
         }
 
         Salon salon = salonId != null ? salons.findById(salonId).orElse(null) : null;
@@ -809,6 +829,7 @@ public class CatalogService {
                 .bookingDate(in.date()).startTime(start)
                 .notes(in.notes() != null && in.notes().length() > 500 ? in.notes().substring(0, 500) : in.notes())
                 .paymentStatus(due > 0 ? "PENDING" : null).amountDue(due > 0 ? due : null)
+                .consultationId(consultationId)
                 .createdByUserId(p.getUserId()).build());
 
         if (due > 0) {
@@ -895,7 +916,7 @@ public class CatalogService {
     }
 
     /** "Tue, Nov 10 at 2:00 PM" (salon's local time). */
-    static String whenText(Booking b) {
+    public static String whenText(Booking b) {
         return whenText(b.getBookingDate(), b.getStartTime());
     }
 
@@ -1257,6 +1278,7 @@ public class CatalogService {
     private Map<String, Object> bookingJson(Booking b) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("bookingId", b.getId());
+        m.put("consultationId", b.getConsultationId());
         m.put("serviceId", b.getServiceId());
         m.put("serviceName", b.getServiceName());
         m.put("price", b.getPrice());

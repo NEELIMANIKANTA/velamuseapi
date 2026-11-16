@@ -19,5 +19,7 @@ public interface ConsultationRecordRepository extends JpaRepository<Consultation
 
     List<ConsultationRecord> findBySupervisionStatusAndSalonIdOrderBySupervisionRequestedAtAsc(String status, Long salonId);
 
+    List<ConsultationRecord> findBySignedAtAfter(java.time.LocalDateTime from);
+
     long countByCreatedByUserIdAndCreatedAtGreaterThanEqual(Long createdByUserId, java.time.LocalDateTime from);
 }

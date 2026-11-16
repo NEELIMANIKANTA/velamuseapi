@@ -148,6 +148,10 @@ public class Booking {
     @Column(name = "rebook_nudge_sent_at")
     private LocalDateTime rebookNudgeSentAt;
 
+    /** The consultation this visit was booked from ("Book the next visit"), if any. */
+    @Column(name = "consultation_id", length = 64)
+    private String consultationId;
+
     public boolean isNoShow() {
         return Boolean.TRUE.equals(noShow);
     }

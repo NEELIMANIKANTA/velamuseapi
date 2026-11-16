@@ -68,7 +68,7 @@ public class AccountService {
 
     // ------------------------------------------------------------------ text messages
 
-    public record MessagingInput(String phone, Boolean reminders, Boolean offers, String countryCode) {}
+    public record MessagingInput(String phone, Boolean reminders, Boolean offers, String countryCode, Boolean tips) {}
 
     @Transactional(readOnly = true)
     public Map<String, Object> messaging(Long userId) {
@@ -114,6 +114,7 @@ public class AccountService {
         }
         if (in.reminders() != null) u.setSmsReminders(in.reminders());
         if (in.offers() != null) u.setSmsOffers(in.offers());
+        if (in.tips() != null) u.setWeeklyTips(in.tips());
         if (turningOn) {
             u.setSmsConsentAt(LocalDateTime.now());
             u.setSmsConsentPhone(number);
@@ -129,6 +130,7 @@ public class AccountService {
         m.put("countryCode", u.getCountryCode() == null || u.getCountryCode().isBlank() ? "+1" : u.getCountryCode());
         m.put("reminders", u.wantsSmsReminders());
         m.put("offers", u.wantsSmsOffers());
+        m.put("tips", u.wantsWeeklyTips());
         m.put("consentAt", u.getSmsConsentAt());
         m.put("textingAvailable", true);
         return m;
