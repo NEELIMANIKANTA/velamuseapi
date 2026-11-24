@@ -58,6 +58,43 @@ public class HomeContentService {
 
     // ------------------------------------------------------------------ public Home
 
+    /**
+     * Sample Home carousel slides for test and demo menus, shown at every studio. Only when there are no slides at all,
+     * so slides a studio made are never touched. [serviceIds]: service name to id, for slides that open a service.
+     */
+    @Transactional
+    public void seedSampleBanners(Map<String, Long> serviceIds) {
+        if (banners.count() > 0) return;
+        record Slide(String title, String subtitle, long photo, String button, HomeBanner.LinkType type, String service) {}
+        List<Slide> slides = List.of(
+                new Slide("Your look, planned together", "A consultation with your stylist before every service.", 1654834,
+                        "Book a visit", HomeBanner.LinkType.BOOK, null),
+                new Slide("Color that cares", "Highlights and gloss with bond protection, matched to your hair.", 3993323,
+                        "See highlights", HomeBanner.LinkType.SERVICE, "Full Highlights"),
+                new Slide("Sharp cuts for men", "Classic cuts, beard line-ups and hot towel shaves.", 3998417,
+                        "Book a cut", HomeBanner.LinkType.SERVICE, "Classic Men's Cut"),
+                new Slide("Curls, loved", "Hydration and definition for curly and coily hair.", 1858175,
+                        "See curl care", HomeBanner.LinkType.SERVICE, "Curl Hydration Treatment"));
+        int order = 0;
+        for (Slide s : slides) {
+            Long service = s.service() == null ? null : serviceIds.get(s.service());
+            boolean opensService = s.type() == HomeBanner.LinkType.SERVICE;
+            if (opensService && service == null) continue;
+            HomeBanner b = new HomeBanner();
+            b.setSalonId(null);
+            b.setTitle(s.title());
+            b.setSubtitle(s.subtitle());
+            b.setImageUrl("https://images.pexels.com/photos/" + s.photo() + "/pexels-photo-" + s.photo() + ".jpeg?auto=compress&cs=tinysrgb&w=1400");
+            b.setButtonText(s.button());
+            b.setLinkType(s.type());
+            b.setLinkValue(opensService ? String.valueOf(service) : null);
+            b.setActive(true);
+            b.setSortOrder(order++);
+            banners.save(b);
+        }
+        org.slf4j.LoggerFactory.getLogger(HomeContentService.class).info("Added {} sample Home slides", order);
+    }
+
     /** Carousel slides and packages for a studio's Home (including the ones shown at every studio). */
     @Transactional(readOnly = true)
     public Map<String, Object> publicHome(Long salonId) {
@@ -142,6 +179,19 @@ public class HomeContentService {
                 ServicePackage p = packages.findById(pid).orElseThrow(() -> new IllegalArgumentException("That package wasn't found."));
                 if (salonId != null && p.getSalonId() != null && !p.getSalonId().equals(salonId)) {
                     throw new IllegalArgumentException("Choose one of this studio's packages.");
+                }
+            }
+            case PAGE -> {
+                if (link == null || !HomeBanner.PAGES.contains(link.toLowerCase(java.util.Locale.ROOT))) {
+                    throw new IllegalArgumentException("Choose the page the button opens.");
+                }
+                link = link.toLowerCase(java.util.Locale.ROOT);
+            }
+            case CATEGORY -> {
+                if (link == null || link.length() > 80) throw new IllegalArgumentException("Choose the category the button opens.");
+                String cat = link;
+                if (services.findAll().stream().noneMatch(s -> cat.equalsIgnoreCase(s.getCategory()))) {
+                    throw new IllegalArgumentException("That category has no services yet.");
                 }
             }
             case URL -> {

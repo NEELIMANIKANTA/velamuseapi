@@ -83,22 +83,41 @@ public class PushSender {
      */
     public void send(Collection<String> tokens, String title, String body, Map<String, String> data, int badge,
                      Consumer<String> onInvalid) {
+        send(tokens, title, body, null, data, badge, onInvalid);
+    }
+
+    /** As above, with a picture in the notification ({@code imageUrl}: a full http(s) link, or null). */
+    public void send(Collection<String> tokens, String title, String body, String imageUrl, Map<String, String> data,
+                     int badge, Consumer<String> onInvalid) {
         if (!enabled() || tokens.isEmpty()) return;
         List<String> copy = List.copyOf(tokens);
         pool.submit(() -> {
-            for (String t : copy) deliver(t, title, body, data, badge, onInvalid);
+            for (String t : copy) deliver(t, title, body, imageUrl, data, badge, onInvalid);
         });
     }
 
-    private void deliver(String token, String title, String body, Map<String, String> data, int badge,
+    private void deliver(String token, String title, String body, String imageUrl, Map<String, String> data, int badge,
                          Consumer<String> onInvalid) {
         try {
+            boolean picture = imageUrl != null && !imageUrl.isBlank();
             Map<String, Object> message = new LinkedHashMap<>();
             message.put("token", token);
-            message.put("notification", Map.of("title", title, "body", body == null ? "" : body));
+            Map<String, Object> notification = new LinkedHashMap<>();
+            notification.put("title", title);
+            notification.put("body", body == null ? "" : body);
+            if (picture) notification.put("image", imageUrl);
+            message.put("notification", notification);
             message.put("data", data);
             message.put("android", Map.of("priority", "HIGH"));
-            message.put("apns", Map.of("payload", Map.of("aps", Map.of("sound", "default", "badge", badge))));
+            Map<String, Object> aps = new LinkedHashMap<>(Map.of("sound", "default", "badge", badge));
+            Map<String, Object> apns = new LinkedHashMap<>();
+            if (picture) {
+                // iPhone shows the picture only with a notification service extension in the app.
+                aps.put("mutable-content", 1);
+                apns.put("fcm_options", Map.of("image", imageUrl));
+            }
+            apns.put("payload", Map.of("aps", aps));
+            message.put("apns", apns);
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create("https://fcm.googleapis.com/v1/projects/" + projectId + "/messages:send"))
                     .timeout(Duration.ofSeconds(20))

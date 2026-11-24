@@ -124,6 +124,21 @@ public class Booking {
     @Column(name = "paid_at")
     private LocalDateTime paidAt;
 
+    /** CARD (online through Stripe) or CASH (recorded by staff at the studio). */
+    @Column(name = "payment_method", length = 10)
+    private String paymentMethod;
+
+    /** What was actually paid, in dollars (a deposit, the full price, or a cash amount). */
+    @Column(name = "paid_amount")
+    private Double paidAmount;
+
+    @Column(name = "paid_by_user_id")
+    private Long paidByUserId;
+
+    /** Cash taken at the studio (the whole price, or the rest after an online deposit). */
+    @Column(name = "cash_amount")
+    private Double cashAmount;
+
     @Column(name = "no_show")
     private Boolean noShow;
 

@@ -17,6 +17,7 @@ public class SalonResponse {
     private String salonType;
     private String address;
     private String phone;
+    private String imageUrl;
     private Double latitude;
     private Double longitude;
     private String timeZone;
@@ -32,6 +33,7 @@ public class SalonResponse {
                 .salonType(salon.getSalonType() != null ? salon.getSalonType() : "SALON")
                 .address(salon.getAddress())
                 .phone(salon.getPhone())
+                .imageUrl(salon.getImageUrl())
                 .latitude(salon.getLatitude())
                 .longitude(salon.getLongitude())
                 .timeZone(com.vela.config.UsTimeZones.orDefault(salon.getTimeZone()))
@@ -49,6 +51,7 @@ public class SalonResponse {
                 .salonType(salon.getSalonType() != null ? salon.getSalonType() : "SALON")
                 .address(salon.getAddress())
                 .phone(salon.getPhone())
+                .imageUrl(salon.getImageUrl())
                 .latitude(salon.getLatitude())
                 .longitude(salon.getLongitude())
                 .timeZone(com.vela.config.UsTimeZones.orDefault(salon.getTimeZone()))

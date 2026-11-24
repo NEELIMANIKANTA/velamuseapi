@@ -47,6 +47,10 @@ public class StudioPaymentSettings {
     @Column(name = "deposit_value")
     private Double depositValue;
 
+    /** Clients may choose to pay cash at the studio instead of paying online (null = yes). */
+    @Column(name = "allow_cash")
+    private Boolean allowCash;
+
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 

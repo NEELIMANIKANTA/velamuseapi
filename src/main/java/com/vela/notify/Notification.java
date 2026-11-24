@@ -37,6 +37,10 @@ public class Notification {
     @Column(length = 60)
     private String link;
 
+    /** Optional picture (admin messages): a "/catalog/images/{id}" link, relative to /api/v1. */
+    @Column(name = "image_url", length = 200)
+    private String imageUrl;
+
     @Column(name = "read_at")
     private LocalDateTime readAt;
 

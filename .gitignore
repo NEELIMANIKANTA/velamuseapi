@@ -40,3 +40,15 @@ video-store/
 
 # Flutter web build (scripts/build-web-app.sh)
 src/main/resources/static/app/
+
+### Environment files and keys (never commit) ###
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.p8
+*.p12
+*.jks
+*.keystore
+*service-account*.json

@@ -18,6 +18,7 @@ public class NotificationController {
 
     private final Notifier notifier;
     private final AccessRules access;
+    private final AdminMessageService adminMessages;
 
     @GetMapping
     public ResponseEntity<ApiResponse<Map<String, Object>>> list() {
@@ -49,6 +50,21 @@ public class NotificationController {
     public ResponseEntity<ApiResponse<String>> unregisterPhone(@RequestBody PushTokenRequest r) {
         notifier.unregisterPhone(access.current().getUserId(), r.token());
         return ResponseEntity.ok(ApiResponse.ok("ok", "Notifications off for this phone"));
+    }
+
+    /** Admin: how many people (and phones) a message would reach. */
+    @GetMapping("/admin-message/audience")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> audience(@RequestParam(value = "audience", required = false) String audience,
+                                                                     @RequestParam(value = "salonId", required = false) Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(adminMessages.count(audience, salonId), "Audience"));
+    }
+
+    /** Admin: send a message (with an optional picture) to everyone, clients or staff. */
+    @PostMapping("/admin-message")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN')")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> adminMessage(@RequestBody AdminMessageService.Request r) {
+        return ResponseEntity.ok(ApiResponse.ok(adminMessages.send(r, access.current().getUserId()), "Message sent"));
     }
 
     @PostMapping("/read-all")

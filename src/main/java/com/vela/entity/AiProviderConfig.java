@@ -55,6 +55,17 @@ public class AiProviderConfig {
     @Column(name = "openai_api_key", length = 300)
     private String openAiApiKey;
 
+    /** Admin-set prices (US dollars) for the AI usage dashboard: what the AI key costs per million tokens. */
+    @Column(name = "price_input_per_million")
+    private Double priceInputPerMillion;
+
+    @Column(name = "price_output_per_million")
+    private Double priceOutputPerMillion;
+
+    /** What a studio is charged for one AI analysis (0 or empty = not charged). */
+    @Column(name = "price_per_analysis")
+    private Double pricePerAnalysis;
+
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 

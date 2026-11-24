@@ -54,6 +54,14 @@ public class AiServiceImpl implements AiService {
 
     private final ConsultationService consultationService;
 
+    /** Records every AI request (who, studio, tokens, time) for the admin dashboard. */
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.vela.ai.AiUsageService usageLog;
+
+    /** Tokens the provider reported for the last request on this thread: prompt, output, total. */
+    private static final ThreadLocal<int[]> LAST_TOKENS = new ThreadLocal<>();
+
     public AiServiceImpl(AiProviderConfigRepository repository,
                          AccessRules accessRules,
                          ConsultationService consultationService,
@@ -195,6 +203,7 @@ public class AiServiceImpl implements AiService {
         }
 
         long start = System.currentTimeMillis();
+        LAST_TOKENS.remove();
         try {
             String prompt = "Ping: respond with \"PONG\" in plain text";
             if (GEMINI.equals(provider)) callGemini(key, model, prompt, List.of(), false, Duration.ofSeconds(15));
@@ -202,9 +211,11 @@ public class AiServiceImpl implements AiService {
             result.put("success", true);
             result.put("message", "Connected to " + label(provider) + " (" + model + ") in "
                     + (System.currentTimeMillis() - start) + "ms");
+            logUsage("TEST", null, null, provider, model, 0, start, true, null);
         } catch (AiProviderException e) {
             result.put("success", false);
             result.put("message", e.getMessage());
+            logUsage("TEST", null, null, provider, model, 0, start, false, e.getMessage());
         }
         return result;
     }
@@ -240,11 +251,56 @@ public class AiServiceImpl implements AiService {
                 ? req.getImages().stream().filter(AiServiceImpl::notBlank).limit(3).toList()
                 : List.of();
 
-        String text = gemini
-                ? callGemini(key, cfg.getGeminiModel(), req.getPrompt(), images, true, Duration.ofSeconds(90))
-                : callOpenAi(key, cfg.getOpenAiModel(), req.getPrompt(), images, true, Duration.ofSeconds(90));
+        String model = gemini ? cfg.getGeminiModel() : cfg.getOpenAiModel();
+        long start = System.currentTimeMillis();
+        LAST_TOKENS.remove();
+        String text;
+        try {
+            text = gemini
+                    ? callGemini(key, model, req.getPrompt(), images, true, Duration.ofSeconds(90))
+                    : callOpenAi(key, model, req.getPrompt(), images, true, Duration.ofSeconds(90));
+        } catch (RuntimeException e) {
+            logUsage("CONSULTATION", req.getSalonId(), req.getConsultationId(), cfg.getProvider(), model, images.size(), start, false, e.getMessage());
+            throw e;
+        }
+        logUsage("CONSULTATION", req.getSalonId(), req.getConsultationId(), cfg.getProvider(), model, images.size(), start, true, null);
 
         return parseJsonObject(text);
+    }
+
+    private static int count(Object v) {
+        return v instanceof Number n ? n.intValue() : 0;
+    }
+
+    /** One AI request for the usage dashboard. Never stops the request it describes. */
+    private void logUsage(String purpose, Long salonId, String consultationId, String provider, String model, int images,
+                          long start, boolean ok, String error) {
+        try {
+            var p = accessRules.current();
+            int[] tokens = LAST_TOKENS.get();
+            LAST_TOKENS.remove();
+            usageLog.record(com.vela.ai.AiUsage.builder()
+                    .createdAt(java.time.LocalDateTime.now())
+                    .userId(p.getUserId())
+                    .userName(p.getFullName())
+                    .userEmail(p.getEmail())
+                    .role(p.getActiveRole() == null ? null : p.getActiveRole().name())
+                    .salonId(salonId != null ? salonId : p.getSalonId())
+                    .consultationId(consultationId)
+                    .purpose(purpose)
+                    .provider(provider)
+                    .model(model)
+                    .promptTokens(tokens == null ? null : tokens[0])
+                    .outputTokens(tokens == null ? null : tokens[1])
+                    .totalTokens(tokens == null ? null : (tokens[2] > 0 ? tokens[2] : tokens[0] + tokens[1]))
+                    .images(images)
+                    .durationMs(System.currentTimeMillis() - start)
+                    .success(ok)
+                    .error(error)
+                    .build());
+        } catch (RuntimeException e) {
+            log.debug("AI usage not recorded: {}", e.getMessage());
+        }
     }
 
     // ------------------------------------------------------------------ providers
@@ -276,6 +332,10 @@ public class AiServiceImpl implements AiService {
                 .build();
 
         Map<String, Object> body = send(request, "Gemini");
+        LAST_TOKENS.set(new int[]{
+                count(dig(body, "usageMetadata", "promptTokenCount")),
+                count(dig(body, "usageMetadata", "candidatesTokenCount")),
+                count(dig(body, "usageMetadata", "totalTokenCount"))});
         Object textNode = dig(body, "candidates", 0, "content", "parts", 0, "text");
         if (textNode == null) throw new AiProviderException("Gemini response format unrecognized.");
         return textNode.toString();
@@ -304,6 +364,10 @@ public class AiServiceImpl implements AiService {
                 .build();
 
         Map<String, Object> body = send(request, "OpenAI");
+        LAST_TOKENS.set(new int[]{
+                count(dig(body, "usage", "prompt_tokens")),
+                count(dig(body, "usage", "completion_tokens")),
+                count(dig(body, "usage", "total_tokens"))});
         Object textNode = dig(body, "choices", 0, "message", "content");
         if (textNode == null) throw new AiProviderException("OpenAI response format unrecognized.");
         return textNode.toString();

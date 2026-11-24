@@ -18,6 +18,8 @@ public class SalonUpdateRequest {
     private String salonType;
     private String address;
     private String phone;
+    /** Studio photo: "/catalog/images/{id}" or an https link; empty text removes it, null keeps it. */
+    private String imageUrl;
     private Double latitude;
     private Double longitude;
     /** IANA time zone, e.g. America/Chicago. Defaults to America/New_York. */

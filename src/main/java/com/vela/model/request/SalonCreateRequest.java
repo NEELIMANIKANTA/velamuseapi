@@ -20,6 +20,8 @@ public class SalonCreateRequest {
 
     private String address;
     private String phone;
+    /** Studio photo: "/catalog/images/{id}" or an https link. */
+    private String imageUrl;
     private Double latitude;
     private Double longitude;
     /** IANA time zone, e.g. America/Chicago. Defaults to America/New_York. */

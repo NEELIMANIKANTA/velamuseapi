@@ -35,11 +35,20 @@ public class Notifier {
     /** Inbox only. Never fails the caller's work: a broken notification is logged and skipped. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void inbox(Long userId, String kind, String title, String body, String link) {
+        inbox(userId, kind, title, body, link, null, null);
+    }
+
+    /**
+     * Inbox with a picture: {@code imageUrl} is stored ("/catalog/images/{id}"), {@code pushImageUrl}
+     * is the full link Firebase downloads for the phone notification.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void inbox(Long userId, String kind, String title, String body, String link, String imageUrl, String pushImageUrl) {
         if (userId == null) return;
         try {
             inbox.save(Notification.builder().userId(userId).kind(kind)
-                    .title(cut(title, 120)).body(cut(body, 500)).link(link).build());
-            pushToPhones(userId, kind, title, body, link);
+                    .title(cut(title, 120)).body(cut(body, 500)).link(link).imageUrl(imageUrl).build());
+            pushToPhones(userId, kind, title, body, link, pushImageUrl);
         } catch (RuntimeException e) {
             log.warn("Could not store a {} notification: {}", kind, e.getClass().getSimpleName());
         }
@@ -57,12 +66,12 @@ public class Notifier {
     }
 
     /** The same message as a phone notification on every phone the person is signed in on. */
-    private void pushToPhones(Long userId, String kind, String title, String body, String link) {
+    private void pushToPhones(Long userId, String kind, String title, String body, String link, String imageUrl) {
         if (!push.enabled()) return;
         List<String> tokens = pushTokens.findByUserId(userId).stream().map(PushToken::getToken).toList();
         if (tokens.isEmpty()) return;
         int badge = (int) Math.min(99, inbox.countByUserIdAndReadAtIsNull(userId));
-        push.send(tokens, cut(title, 120), cut(body, 240), Map.of("kind", kind, "link", link == null ? "" : link), badge,
+        push.send(tokens, cut(title, 120), cut(body, 240), imageUrl, Map.of("kind", kind, "link", link == null ? "" : link), badge,
                 bad -> {
                     try {
                         pushTokens.deleteById(bad);
@@ -138,6 +147,7 @@ public class Notifier {
         m.put("title", n.getTitle());
         m.put("body", n.getBody());
         m.put("link", n.getLink());
+        m.put("imageUrl", n.getImageUrl());
         m.put("read", n.getReadAt() != null);
         m.put("createdAt", n.getCreatedAt());
         return m;

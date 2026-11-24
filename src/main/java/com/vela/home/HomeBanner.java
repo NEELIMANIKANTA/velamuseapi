@@ -17,7 +17,10 @@ import java.time.LocalDateTime;
 public class HomeBanner {
 
     /** What tapping the slide's button opens. */
-    public enum LinkType { NONE, SERVICE, PACKAGE, MEMBERSHIP, BOOK, URL }
+    public enum LinkType { NONE, SERVICE, PACKAGE, MEMBERSHIP, BOOK, URL, PAGE, CATEGORY }
+
+    /** Pages in the client app a slide can open (link type PAGE). */
+    public static final java.util.Set<String> PAGES = java.util.Set.of("bookings", "journey", "inspiration", "packages");
 
     /** Stored as plain text (no database list of allowed values). */
     public static class LinkTypeText extends com.vela.config.EnumText<LinkType> {

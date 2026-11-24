@@ -63,6 +63,7 @@ public class BillingController {
         m.put("amount", amount);
         m.put("required", amount > 0);
         m.put("deposit", amount > 0 && studios.isDeposit(salonId));
+        m.put("cashAllowed", amount > 0 && studios.cashAllowed(salonId));
         m.put("listPrice", price);
         m.put("memberPrice", memberPrice);
         m.put("discountPercent", perks.discountPercent());

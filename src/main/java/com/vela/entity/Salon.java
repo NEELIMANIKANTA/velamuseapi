@@ -37,6 +37,10 @@ public class Salon {
     @Column(length = 30)
     private String phone;
 
+    /** Studio photo shown to clients: "/catalog/images/{id}" (relative to /api/v1) or an https link. */
+    @Column(name = "image_url", length = 500)
+    private String imageUrl;
+
     @Column(name = "latitude")
     private Double latitude;
 

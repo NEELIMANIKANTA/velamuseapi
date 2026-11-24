@@ -91,6 +91,7 @@ public class StudioPaymentService {
         m.put("bookingMode", s.getBookingMode() == null ? StudioPaymentSettings.Mode.NONE : s.getBookingMode());
         m.put("depositType", s.getDepositType() == null ? StudioPaymentSettings.DepositType.FIXED : s.getDepositType());
         m.put("depositValue", s.getDepositValue());
+        m.put("allowCash", !Boolean.FALSE.equals(s.getAllowCash()));
         m.put("webhookUrl", billing.webhookUrl("/api/v1/public/stripe/studio/" + salon.getSalonId()));
         m.put("webhookEvents", List.of("checkout.session.completed", "checkout.session.expired",
                 "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
@@ -101,7 +102,7 @@ public class StudioPaymentService {
 
     public record StudioRequest(String publishableKey, String secretKey, String webhookSecret, Boolean clearSecretKey,
                                 Boolean clearWebhookSecret, StudioPaymentSettings.Mode bookingMode,
-                                StudioPaymentSettings.DepositType depositType, Double depositValue) {
+                                StudioPaymentSettings.DepositType depositType, Double depositValue, Boolean allowCash) {
     }
 
     @Transactional
@@ -114,6 +115,7 @@ public class StudioPaymentService {
         if (r.bookingMode() != null) s.setBookingMode(r.bookingMode());
         if (r.depositType() != null) s.setDepositType(r.depositType());
         if (r.depositValue() != null) s.setDepositValue(r.depositValue());
+        if (r.allowCash() != null) s.setAllowCash(r.allowCash());
         StudioPaymentSettings.Mode mode = s.getBookingMode() == null ? StudioPaymentSettings.Mode.NONE : s.getBookingMode();
         if (mode != StudioPaymentSettings.Mode.NONE && box.decrypt(s.getSecretKey()).isEmpty()) {
             throw new IllegalArgumentException("Add this studio's Stripe secret key before asking clients to pay.");
@@ -150,6 +152,13 @@ public class StudioPaymentService {
         };
         amount = Math.round(amount * 100) / 100.0;
         return amount >= 0.5 ? amount : 0; // Stripe's minimum charge is $0.50
+    }
+
+    /** Whether clients may pay cash at this studio instead of paying online (default yes). */
+    @Transactional(readOnly = true)
+    public boolean cashAllowed(Long salonId) {
+        if (salonId == null) return true;
+        return repo.findById(salonId).map(s -> !Boolean.FALSE.equals(s.getAllowCash())).orElse(true);
     }
 
     public boolean isDeposit(Long salonId) {
@@ -248,6 +257,8 @@ public class StudioPaymentService {
             log.warn("Booking {} was paid after its hold expired", b.getId());
         }
         b.setPaymentStatus("PAID");
+        b.setPaymentMethod("CARD");
+        b.setPaidAmount(b.getAmountDue());
         b.setPaidAt(LocalDateTime.now());
         bookings.save(b);
         if (b.getStatus() != Booking.Status.CANCELLED) catalog.announceBooking(b);

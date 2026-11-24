@@ -149,6 +149,15 @@ public class CatalogController {
         return ResponseEntity.ok(ApiResponse.ok(catalog.salonBookings(from, to, salonId, mine), "Salon bookings"));
     }
 
+    public record CashRequest(Double amount) {
+    }
+
+    /** Staff record that the client paid cash at the studio. */
+    @PostMapping("/bookings/{id}/cash")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> cash(@PathVariable("id") String id, @RequestBody CashRequest r) {
+        return ResponseEntity.ok(ApiResponse.ok(catalog.markPaidCash(id, r.amount()), "Cash payment recorded"));
+    }
+
     @PostMapping("/bookings/{id}/status")
     public ResponseEntity<ApiResponse<Map<String, Object>>> status(@PathVariable("id") String id, @RequestBody StatusRequest r) {
         if (r.status() == null) throw new IllegalArgumentException("Status is required");

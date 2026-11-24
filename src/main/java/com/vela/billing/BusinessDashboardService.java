@@ -186,7 +186,7 @@ public class BusinessDashboardService {
                 .toList();
         Map<Long, Map<String, Object>> perStudio = new TreeMap<>(Comparator.nullsLast(Comparator.naturalOrder()));
         Map<LocalDate, double[]> days = emptyDaysD(from, to);
-        double paidTotal = 0, discountTotal = 0;
+        double paidTotal = 0, discountTotal = 0, cashTotal = 0;
         long paidCount = 0, pendingCount = 0, expiredCount = 0, noShowKept = 0;
         for (Booking b : list) {
             Map<String, Object> row = perStudio.computeIfAbsent(b.getSalonId(), id -> {
@@ -195,6 +195,7 @@ public class BusinessDashboardService {
                 m.put("studio", id == null ? "No studio" : salonNames.getOrDefault(id, b.getSalonName()));
                 m.put("paidCount", 0L);
                 m.put("paidAmount", 0.0);
+                m.put("cashAmount", 0.0);
                 m.put("pending", 0L);
                 m.put("expired", 0L);
                 m.put("noShowDepositsKept", 0L);
@@ -202,8 +203,13 @@ public class BusinessDashboardService {
                 m.put("memberDiscounts", 0.0);
                 return m;
             });
-            double due = b.getAmountDue() == null ? 0 : b.getAmountDue();
+            double due = b.getPaidAmount() != null ? b.getPaidAmount() : b.getAmountDue() == null ? 0 : b.getAmountDue();
             if ("PAID".equals(b.getPaymentStatus()) && in(b.getPaidAt(), start, end)) {
+                double cash = b.getCashAmount() != null ? b.getCashAmount() : "CASH".equals(b.getPaymentMethod()) ? due : 0;
+                if (cash > 0) {
+                    add(row, "cashAmount", cash);
+                    cashTotal += cash;
+                }
                 add(row, "paidCount", 1L);
                 add(row, "paidAmount", due);
                 days.get(b.getPaidAt().toLocalDate())[0] += due;
@@ -232,6 +238,7 @@ public class BusinessDashboardService {
         }
         perStudio.values().forEach(r -> {
             r.put("paidAmount", round2((Double) r.get("paidAmount")));
+            r.put("cashAmount", round2((Double) r.get("cashAmount")));
             r.put("noShowAmountKept", round2((Double) r.get("noShowAmountKept")));
             r.put("memberDiscounts", round2((Double) r.get("memberDiscounts")));
         });
@@ -241,6 +248,7 @@ public class BusinessDashboardService {
         Map<String, Object> kpis = new LinkedHashMap<>();
         kpis.put("paidAmount", round2(paidTotal));
         kpis.put("paidCount", paidCount);
+        kpis.put("cashAmount", round2(cashTotal));
         kpis.put("pending", pendingCount);
         kpis.put("expired", expiredCount);
         kpis.put("noShowDepositsKept", noShowKept);

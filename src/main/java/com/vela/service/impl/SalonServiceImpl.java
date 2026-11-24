@@ -76,6 +76,7 @@ public class SalonServiceImpl implements SalonService {
                 .salonType(request.getSalonType() != null ? request.getSalonType().toUpperCase().trim() : "SALON")
                 .address(request.getAddress() != null ? request.getAddress().trim() : null)
                 .phone(request.getPhone() != null ? request.getPhone().trim() : null)
+                .imageUrl(studioPhoto(request.getImageUrl()))
                 .latitude(request.getLatitude())
                 .longitude(request.getLongitude())
                 .timeZone(com.vela.config.UsTimeZones.validate(request.getTimeZone()))
@@ -105,6 +106,9 @@ public class SalonServiceImpl implements SalonService {
         }
         if (request.getPhone() != null) {
             salon.setPhone(request.getPhone().trim());
+        }
+        if (request.getImageUrl() != null) {
+            salon.setImageUrl(studioPhoto(request.getImageUrl()));
         }
         if (request.getLatitude() != null) {
             salon.setLatitude(request.getLatitude());
@@ -151,5 +155,14 @@ public class SalonServiceImpl implements SalonService {
                 .orElseThrow(() -> new IllegalArgumentException("Studio branch not found with ID: " + salonId));
 
         salonRepository.delete(salon);
+    }
+
+    /** A studio photo link: an uploaded photo ("/catalog/images/{id}") or an https link; blank removes it. */
+    static String studioPhoto(String url) {
+        if (url == null || url.isBlank()) return null;
+        String u = url.trim();
+        if (u.length() > 500) throw new IllegalArgumentException("The photo link is too long");
+        if (u.matches("^/catalog/images/[0-9a-fA-F-]{36}$") || u.toLowerCase(java.util.Locale.ROOT).startsWith("https://")) return u;
+        throw new IllegalArgumentException("Upload the studio photo again");
     }
 }

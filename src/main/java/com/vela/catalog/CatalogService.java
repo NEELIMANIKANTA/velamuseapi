@@ -131,6 +131,7 @@ public class CatalogService {
             });
             log.info("Seeded the default service menu");
         }
+        if (sampleServices) topUpSampleServices();
         // Starter services that still have no photo get a stock photo (staff can replace it any time).
         services.findAll().forEach(s -> {
             String photo = STARTER_PHOTOS.get(s.getName());
@@ -155,6 +156,99 @@ public class CatalogService {
             "Root Touch-Up & Gloss", stock("1580618672591-eb180b1a973f"),
             "Curl Defining Cut", stock("1519699047748-de8e457a634e"),
             "Beard Sculpt & Hot Towel", stock("1503951914875-452162b0f3f1"));
+
+    /** Test and demo menus: top every category up to 4 services (VELA_SEED_SAMPLE_SERVICES=true). Off by default. */
+    @org.springframework.beans.factory.annotation.Value("${vela.seed.sample-services:false}")
+    private boolean sampleServices;
+
+    static final int SAMPLE_PER_CATEGORY = 4;
+
+    /** Name, category, price, minutes, audience, description, rebook weeks (null = no rebook reminder), Pexels photo id. */
+    private record Sample(String name, String cat, double price, int minutes, String audience, String desc, Integer weeks, long photo) {
+        /** A free Pexels photo (free for commercial use; staff can replace it any time). */
+        String photoUrl() {
+            return "https://images.pexels.com/photos/" + photo + "/pexels-photo-" + photo + ".jpeg?auto=compress&cs=tinysrgb&w=900";
+        }
+    }
+
+    private static final List<Sample> SAMPLES = List.of(
+            new Sample("Long Layers Cut", "Haircut", 75, 60, "Women", "Soft long layers for movement and easy styling.", 6, 3992875),
+            new Sample("Bob & Lob Cut", "Haircut", 70, 50, "Women", "A sharp bob or lob shaped to your face and hair type.", 6, 17784004),
+            new Sample("Fringe & Face-Frame Trim", "Haircut", 25, 20, "Women", "A quick trim of your fringe or face-framing pieces.", 4, 6487882),
+            new Sample("Kids' Haircut", "Haircut", 35, 30, "Unisex", "A gentle, quick cut for children under 12.", 6, 3356170),
+            new Sample("Full Highlights", "Color & Highlights", 210, 150, "Women", "Brightness from root to end with foils, finished with a toner.", 10, 3993323),
+            new Sample("Gloss & Tone Refresh", "Color & Highlights", 70, 45, "Women", "Adds shine and refreshes faded or brassy color.", 6, 7984818),
+            new Sample("Gray Blending Color", "Color & Highlights", 110, 75, "Women", "Softly blends gray for a natural, low-upkeep result.", 6, 3993312),
+            new Sample("Vivid Fashion Color", "Color & Highlights", 240, 180, "Women", "Bold pastel or vivid shades, with bond protection.", 6, 16751976),
+            new Sample("Express Blowout", "Styling & Blowout", 40, 30, "Women", "A quick smooth or bouncy blow-dry.", 1, 1654834),
+            new Sample("Beach Waves Styling", "Styling & Blowout", 60, 45, "Women", "Loose, lived-in waves that last for days.", 2, 3065171),
+            new Sample("Updo & Event Styling", "Styling & Blowout", 95, 60, "Women", "An elegant updo or styled look for weddings and events.", null, 10561323),
+            new Sample("Braids & Twists Styling", "Styling & Blowout", 90, 75, "Women", "Protective braids or twists, styled to suit you.", 4, 13212603),
+            new Sample("Classic Men's Cut", "Men's Grooming", 45, 40, "Men", "A clean scissor and clipper cut with a hot-towel finish.", 4, 3998397),
+            new Sample("Beard Trim & Line-Up", "Men's Grooming", 25, 20, "Men", "Beard shaping with a crisp line-up.", 2, 3998417),
+            new Sample("Gray Blending for Men", "Men's Grooming", 45, 30, "Men", "Natural-looking gray blending in under 30 minutes.", 6, 9992819),
+            new Sample("Hot Towel Shave", "Men's Grooming", 40, 30, "Men", "A classic straight-razor shave with hot towels.", 3, 897262),
+            new Sample("Scalp Detox Treatment", "Hair & Scalp Care", 65, 45, "Unisex", "Clears build-up and calms an itchy or oily scalp.", 6, 3993449),
+            new Sample("Deep Hydration Mask", "Hair & Scalp Care", 45, 30, "Unisex", "Intense moisture for dry, brittle or color-treated hair.", 4, 3993290),
+            new Sample("Keratin Smoothing Treatment", "Hair & Scalp Care", 250, 150, "Women", "Smooths frizz for up to three months.", 12, 8468036),
+            new Sample("Hair Loss Scalp Consultation", "Hair & Scalp Care", 40, 30, "Unisex", "A scalp check and a plan for thinning or shedding hair.", 8, 7755461),
+            new Sample("Curl Hydration Treatment", "Texture & Curls", 65, 45, "Unisex", "Moisture and definition for curly and coily hair.", 6, 1858175),
+            new Sample("Curly Refresh & Define", "Texture & Curls", 55, 45, "Women", "Wash, define and diffuse to bring curls back to life.", 4, 4668513),
+            new Sample("Loc Retwist & Style", "Texture & Curls", 95, 90, "Unisex", "Retwist new growth and style your locs.", 6, 6521336),
+            new Sample("Perm & Body Wave", "Texture & Curls", 140, 120, "Women", "Lasting body or soft waves for straight hair.", 12, 3065207));
+
+    /**
+     * Adds sample services (in the order above) to each category that has fewer than 4 active ones, gives sample
+     * services without a picture their photo, and adds sample Home banners when there are none.
+     * Never adds a name that already exists, so it is safe on every start.
+     */
+    void topUpSampleServices() {
+        List<ServiceOffering> all = services.findAll();
+        java.util.Set<String> names = new java.util.HashSet<>();
+        Map<String, Integer> active = new java.util.HashMap<>();
+        for (ServiceOffering s : all) {
+            names.add(s.getName().trim().toLowerCase(Locale.ROOT));
+            if (Boolean.TRUE.equals(s.getActive())) active.merge(s.getCategory(), 1, Integer::sum);
+            // Sample services made earlier get their photo and the right Women/Men/Unisex (a picture staff set is kept).
+            SAMPLES.stream().filter(x -> x.name().equals(s.getName())).findFirst().ifPresent(x -> {
+                if (!"ROLE_ADMIN".equals(s.getCreatedByRole())) return;
+                boolean changed = false;
+                if (s.getImageUrl() == null || s.getImageUrl().isBlank()) {
+                    s.setImageUrl(x.photoUrl());
+                    changed = true;
+                }
+                if (!x.audience().equals(s.getTargetAudience())) {
+                    s.setTargetAudience(x.audience());
+                    changed = true;
+                }
+                if (changed) services.save(s);
+            });
+        }
+        int added = 0;
+        for (Sample x : SAMPLES) {
+            if (active.getOrDefault(x.cat(), 0) >= SAMPLE_PER_CATEGORY || names.contains(x.name().toLowerCase(Locale.ROOT))) continue;
+            ServiceOffering s = seed(x.name(), x.cat(), x.price(), x.minutes(), x.audience(), x.desc());
+            s.setRebookWeeks(x.weeks());
+            s.setImageUrl(x.photoUrl());
+            services.save(s);
+            names.add(x.name().toLowerCase(Locale.ROOT));
+            active.merge(x.cat(), 1, Integer::sum);
+            added++;
+        }
+        if (added > 0) log.info("Added {} sample services so each category has {}", added, SAMPLE_PER_CATEGORY);
+        // Nothing marked Popular yet: mark a few samples so the Popular row has something to show.
+        if (services.findAll().stream().noneMatch(s -> Boolean.TRUE.equals(s.getActive())
+                && (Boolean.TRUE.equals(s.getPopular()) || Boolean.TRUE.equals(s.getFeatured())))) {
+            java.util.Set<String> picks = java.util.Set.of("Full Highlights", "Classic Men's Cut", "Express Blowout", "Curl Hydration Treatment");
+            services.findAll().stream().filter(s -> picks.contains(s.getName())).forEach(s -> {
+                s.setPopular(true);
+                services.save(s);
+            });
+        }
+        Map<String, Long> ids = new java.util.HashMap<>();
+        services.findAll().forEach(s -> ids.put(s.getName(), s.getId()));
+        homeContent.seedSampleBanners(ids);
+    }
 
     private static ServiceOffering seed(String name, String cat, double price, int minutes, String audience, String desc) {
         return ServiceOffering.builder().name(name).category(cat).price(price).durationMinutes(minutes)
@@ -356,6 +450,7 @@ public class CatalogService {
             m.put("name", s.getName());
             m.put("address", s.getAddress());
             m.put("phone", s.getPhone());
+            m.put("imageUrl", s.getImageUrl());
             m.put("latitude", s.getLatitude());
             m.put("longitude", s.getLongitude());
             Double miles = located && s.getLatitude() != null && s.getLongitude() != null
@@ -667,7 +762,8 @@ public class CatalogService {
      */
     public record BookingInput(Long serviceId, LocalDate date, String startTime, Long stylistId, Long salonId,
                                String clientName, String clientPhone, String notes, String rescheduleOf,
-                               Long packageId, Long packagePurchaseId, String clientEmail, String consultationId) {}
+                               Long packageId, Long packagePurchaseId, String clientEmail, String consultationId,
+                               Boolean payAtStudio) {}
 
     @Transactional
     public Map<String, Object> book(BookingInput in) {
@@ -698,7 +794,9 @@ public class CatalogService {
                 || start.toSecondOfDay() / 60 + s.getDurationMinutes() > hours.close().toSecondOfDay() / 60) {
             throw new IllegalArgumentException("The salon is open " + hours.open() + " to " + hours.close() + " that day");
         }
-        boolean staff = isStaff(p);
+        // Someone using the app as a Client books like any client (and pays the studio's deposit),
+        // even if they also hold a staff role.
+        boolean staff = isStaff(p) && p.getActiveRole() != Role.ROLE_CLIENT;
         if (!staff && !features.bookingOn()) {
             throw new IllegalArgumentException("Online booking isn't available right now. Please contact the studio.");
         }
@@ -814,6 +912,9 @@ public class CatalogService {
         // (members whose plan waives the deposit pay at the studio instead).
         double due = clientId != null && !staff && !perks.waiveDeposit() && in.packagePurchaseId() == null
                 ? studioPayments.amountFor(salonId, price) : 0;
+        // The client chose to pay cash at the studio (when the studio allows it): no online payment now.
+        boolean atStudio = due > 0 && Boolean.TRUE.equals(in.payAtStudio()) && studioPayments.cashAllowed(salonId);
+        if (atStudio) due = 0;
         Booking b = bookings.save(Booking.builder()
                 .id("BK-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(Locale.ROOT))
                 .serviceId(s.getId()).serviceName(s.getName()).price(price).durationMinutes(s.getDurationMinutes())
@@ -828,7 +929,7 @@ public class CatalogService {
                 .stylistId(stylistId).stylistName(stylistName)
                 .bookingDate(in.date()).startTime(start)
                 .notes(in.notes() != null && in.notes().length() > 500 ? in.notes().substring(0, 500) : in.notes())
-                .paymentStatus(due > 0 ? "PENDING" : null).amountDue(due > 0 ? due : null)
+                .paymentStatus(due > 0 ? "PENDING" : atStudio ? "AT_STUDIO" : null).amountDue(due > 0 ? due : null)
                 .consultationId(consultationId)
                 .createdByUserId(p.getUserId()).build());
 
@@ -966,6 +1067,40 @@ public class CatalogService {
                     }
                     return m;
                 }).toList();
+    }
+
+    /** Staff record a cash payment taken at the studio. Confirms a booking that was waiting for an online payment. */
+    @Transactional
+    public Map<String, Object> markPaidCash(String bookingId, Double amount) {
+        UserPrincipal p = access.current();
+        Booking b = bookings.findById(bookingId).orElseThrow(() -> new IllegalArgumentException("Booking not found"));
+        boolean salonStaff = isAdmin(p) || ((isManager(p) || isStylist(p)) && Objects.equals(b.getSalonId(), p.getSalonId()));
+        if (!salonStaff) throw new AccessDeniedException("Only salon staff can record a payment");
+        if (b.getStatus() == Booking.Status.CANCELLED) throw new IllegalArgumentException("This booking was cancelled");
+        if (amount == null || amount <= 0 || amount > 100_000) throw new IllegalArgumentException("Enter the cash amount received");
+        if (b.getCashAmount() != null) throw new IllegalArgumentException("Cash was already recorded for this booking");
+        double paidSoFar = b.getPaidAmount() != null ? b.getPaidAmount() : b.getAmountDue() == null ? 0 : b.getAmountDue();
+        // A deposit paid online: the rest is taken in cash at the studio.
+        boolean balance = "PAID".equals(b.getPaymentStatus()) && "CARD".equals(b.getPaymentMethod())
+                && paidSoFar < (b.getPrice() == null ? 0 : b.getPrice()) - 0.005;
+        if ("PAID".equals(b.getPaymentStatus()) && !balance) throw new IllegalArgumentException("This booking is already paid");
+        boolean waitingOnline = "PENDING".equals(b.getPaymentStatus());
+        b.setCashAmount(round2(amount));
+        if (balance) {
+            b.setPaidAmount(round2(paidSoFar + amount));
+            b.setPaidByUserId(p.getUserId());
+            return bookingJson(bookings.save(b));
+        }
+        b.setPaymentStatus("PAID");
+        b.setPaymentMethod("CASH");
+        b.setPaidAmount(round2(amount));
+        if (b.getAmountDue() == null) b.setAmountDue(round2(amount));
+        b.setPaidAt(LocalDateTime.now());
+        b.setPaidByUserId(p.getUserId());
+        b.setPaymentExpiresAt(null);
+        Booking saved = bookings.save(b);
+        if (waitingOnline) announceBooking(saved); // it was only held until now
+        return bookingJson(saved);
     }
 
     @Transactional
@@ -1309,6 +1444,9 @@ public class CatalogService {
         m.put("paymentStatus", b.getPaymentStatus());
         m.put("amountDue", b.getAmountDue());
         m.put("paidAt", b.getPaidAt());
+        m.put("paymentMethod", b.getPaymentMethod());
+        m.put("paidAmount", b.getPaidAmount());
+        m.put("cashAmount", b.getCashAmount());
         m.put("paymentExpiresAt", b.getPaymentExpiresAt());
         int window = cancelWindowHours(b.getSalonId());
         m.put("cancelWindowHours", window);
