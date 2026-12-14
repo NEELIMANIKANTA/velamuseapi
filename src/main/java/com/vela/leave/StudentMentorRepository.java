@@ -7,4 +7,6 @@ import java.util.List;
 public interface StudentMentorRepository extends JpaRepository<StudentMentor, Long> {
 
     List<StudentMentor> findByMentorUserId(Long mentorUserId);
+
+    List<StudentMentor> findByStudentUserId(Long studentUserId);
 }

@@ -38,7 +38,8 @@ public class StandardRoles {
     }
 
     public static Set<Permission> instructorDefaults() {
-        return EnumSet.of(Permission.LEAVE_VIEW, Permission.CONSULT_APPROVE, Permission.LESSONS_MANAGE, Permission.PRACTICE_GRADE);
+        return EnumSet.of(Permission.LEAVE_VIEW, Permission.CONSULT_APPROVE, Permission.LESSONS_MANAGE, Permission.PRACTICE_GRADE,
+                Permission.FLOOR_HELP);
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -61,7 +62,7 @@ public class StandardRoles {
                 "Runs the school: approves all leave, manages the team and roles, and sees analytics and settings.",
                 Role.ROLE_MANAGER, PermissionResolver.defaults(Role.ROLE_MANAGER));
         make(s.getSalonId(), INSTRUCTOR, "Instructor",
-                "Teaches students: lessons, grading and consultation approvals. Their leave goes to the School Director.",
+                "Teaches students: lessons, grading, consultation approvals and help requests on the floor. Their leave goes to the School Director.",
                 Role.ROLE_STYLIST, instructorDefaults());
     }
 

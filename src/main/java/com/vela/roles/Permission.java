@@ -31,6 +31,9 @@ public enum Permission {
             Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST)),
     PRACTICE_GRADE("Students", "Grade practice work", "Grade students' practice work and give feedback. Stylists also need a verified licence.",
             Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST)),
+    FLOOR_HELP("Students", "Answer help requests and run the floor",
+            "Get help requests from students and stylists, open the floor dashboard and set timers for others.",
+            Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER)),
 
     TEAM_MANAGE("Salon", "Manage the team", "Add, edit and deactivate team members, verify licences and change their roles.",
             Set.of(Role.ROLE_MANAGER), Set.of(Role.ROLE_MANAGER)),
