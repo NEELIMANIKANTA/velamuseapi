@@ -50,6 +50,7 @@ public class AcademyService {
     private final AccessRules access;
     private final VideoLinkSigner linkSigner;
     private final com.vela.notify.Notifier notifier;
+    private final com.vela.roles.PermissionResolver permissions;
 
     // ------------------------------------------------------------------ who is who
 
@@ -67,9 +68,22 @@ public class AcademyService {
         return p;
     }
 
+    /** Creating, deleting and assigning lessons. */
+    private UserPrincipal lessonManager() {
+        UserPrincipal p = access.current();
+        if (!AccessRules.can(p, com.vela.roles.Permission.LESSONS_MANAGE)) {
+            throw new AccessDeniedException("Your role doesn't allow creating or assigning lessons");
+        }
+        return p;
+    }
+
     private UserPrincipal grader() {
         UserPrincipal p = access.current();
-        if (AccessRules.isAdmin(p) || AccessRules.has(p, Role.ROLE_MANAGER)) return p;
+        if (AccessRules.isAdmin(p)) return p;
+        if (!AccessRules.can(p, com.vela.roles.Permission.PRACTICE_GRADE)) {
+            throw new AccessDeniedException("Your role doesn't allow grading practice work");
+        }
+        if (AccessRules.has(p, Role.ROLE_MANAGER)) return p;
         if (AccessRules.has(p, Role.ROLE_STYLIST)) {
             if (StylistLicenseController.isLicensedProfessional(users.findById(p.getUserId()).orElse(null))) return p;
             throw StylistLicenseController.notLicensed();
@@ -86,8 +100,8 @@ public class AcademyService {
     @Transactional
     public Map<String, Object> uploadVideo(MultipartFile file, VideoAsset.Kind kind, Integer durationSeconds) throws IOException {
         UserPrincipal p = access.current();
-        if (kind == VideoAsset.Kind.LESSON && !isEducator(p)) {
-            throw new AccessDeniedException("Only stylists, managers and admins can upload lessons");
+        if (kind == VideoAsset.Kind.LESSON && !AccessRules.can(p, com.vela.roles.Permission.LESSONS_MANAGE)) {
+            throw new AccessDeniedException("Your role doesn't allow uploading lessons");
         }
         if (kind == VideoAsset.Kind.PRACTICE && !isStudent(p) && !isEducator(p)) {
             throw new AccessDeniedException("Only students can upload practice videos");
@@ -156,7 +170,8 @@ public class AcademyService {
 
     @Transactional
     public Map<String, Object> createLesson(String title, String description, String videoId) {
-        UserPrincipal p = educator();
+        UserPrincipal p = lessonManager();
+        if (videoId == null || videoId.isBlank()) throw new IllegalArgumentException("Add a lesson video first");
         if (title == null || title.isBlank()) throw new IllegalArgumentException("Give the lesson a title");
         VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Upload the video first"));
         if (v.getKind() != VideoAsset.Kind.LESSON || !Objects.equals(v.getOwnerUserId(), p.getUserId())) {
@@ -180,7 +195,7 @@ public class AcademyService {
 
     @Transactional
     public void deleteLesson(Long lessonId) {
-        UserPrincipal p = educator();
+        UserPrincipal p = lessonManager();
         Lesson l = lessons.findById(lessonId).orElseThrow(() -> new IllegalArgumentException("Lesson not found"));
         boolean mayDelete = AccessRules.isAdmin(p) || Objects.equals(l.getCreatedByUserId(), p.getUserId())
                 || (AccessRules.has(p, Role.ROLE_MANAGER) && Objects.equals(l.getSalonId(), p.getSalonId()));
@@ -212,13 +227,14 @@ public class AcademyService {
 
     @Transactional
     public Map<String, Object> assign(Long lessonId, List<Long> studentIds, LocalDate dueDate, boolean requirePractice) {
-        UserPrincipal p = educator();
+        UserPrincipal p = lessonManager();
         Lesson l = lessons.findById(lessonId).orElseThrow(() -> new IllegalArgumentException("Lesson not found"));
         if (l.getSalonId() != null && !sameSalon(p, l.getSalonId())) {
             throw new AccessDeniedException("This lesson belongs to another salon");
         }
         if (studentIds == null || studentIds.isEmpty()) throw new IllegalArgumentException("Pick at least one student");
         int added = 0;
+        List<Long> told = new ArrayList<>();
         for (Long sid : new LinkedHashSet<>(studentIds)) {
             User s = users.findById(sid).orElseThrow(() -> new IllegalArgumentException("Student not found: " + sid));
             if (!s.hasRole(Role.ROLE_STUDENT)) throw new IllegalArgumentException(s.getFullName() + " is not a student");
@@ -230,6 +246,12 @@ public class AcademyService {
                     .assignedByUserId(p.getUserId()).assignedByName(p.getFullName())
                     .dueDate(dueDate).requirePractice(requirePractice).build());
             added++;
+            told.add(sid);
+        }
+        String due = dueDate != null ? " Due " + dueDate.format(java.time.format.DateTimeFormatter.ofPattern("MMM d")) + "." : "";
+        for (Long sid : told) {
+            notifier.inbox(sid, "LESSON", "New lesson: " + l.getTitle(),
+                    p.getFullName() + " assigned you a lesson." + due + (requirePractice ? " A practice video is asked for." : ""), "lessons");
         }
         Map<String, Object> m = lessonJson(l);
         m.put("newlyAssigned", added);
@@ -282,9 +304,26 @@ public class AcademyService {
             }
         }
         if (name == null || name.isBlank()) throw new IllegalArgumentException("Give the practice a title");
-        return practiceJson(practice.save(PracticeSubmission.builder()
+        PracticeSubmission saved = practice.save(PracticeSubmission.builder()
                 .assignmentId(assignmentId).studentUserId(p.getUserId()).studentName(p.getFullName())
-                .salonId(p.getSalonId()).title(name.trim()).videoId(videoId).build()));
+                .salonId(p.getSalonId()).title(name.trim()).videoId(videoId).build());
+        tellGraders(saved, assignmentId);
+        return practiceJson(saved);
+    }
+
+    /** The instructor who gave the lesson, if they can still grade; otherwise everyone in the salon who can. */
+    private void tellGraders(PracticeSubmission s, Long assignmentId) {
+        Set<Long> to = new LinkedHashSet<>();
+        Long assigner = assignmentId == null ? null
+                : assignments.findById(assignmentId).map(LessonAssignment::getAssignedByUserId).orElse(null);
+        List<User> graders = permissions.staffWith(s.getSalonId(), com.vela.roles.Permission.PRACTICE_GRADE);
+        if (assigner != null && graders.stream().anyMatch(u -> assigner.equals(u.getUserId()))) to.add(assigner);
+        else graders.forEach(u -> to.add(u.getUserId()));
+        to.remove(s.getStudentUserId());
+        for (Long id : to) {
+            notifier.inbox(id, "PRACTICE", "Practice to grade",
+                    s.getStudentName() + " sent \"" + s.getTitle() + "\" for grading.", "practice-review");
+        }
     }
 
     @Transactional(readOnly = true)

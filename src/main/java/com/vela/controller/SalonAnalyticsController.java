@@ -35,7 +35,7 @@ public class SalonAnalyticsController {
     private final ObjectProvider<JsonMapper> jsonMapper;
 
     @GetMapping("/salon")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_ANALYTICS_VIEW')")
     @Transactional(readOnly = true)
     public ResponseEntity<ApiResponse<Map<String, Object>>> salonAnalytics(
             @RequestParam(name = "salonId", required = false) Long salonId,

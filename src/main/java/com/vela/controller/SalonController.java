@@ -31,7 +31,7 @@ public interface SalonController {
     ResponseEntity<ApiResponse<SalonResponse>> createSalon(@Valid @RequestBody SalonCreateRequest request);
 
     @PutMapping("/{salonId}")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER') or hasRole('ADMIN') or hasRole('MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_SALON_SETTINGS')")
     ResponseEntity<ApiResponse<SalonResponse>> updateSalon(
             @PathVariable("salonId") Long salonId,
             @Valid @RequestBody SalonUpdateRequest request

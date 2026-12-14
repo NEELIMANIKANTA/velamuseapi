@@ -8,6 +8,7 @@ import com.vela.entity.Salon;
 import com.vela.entity.User;
 import com.vela.repository.SalonRepository;
 import com.vela.repository.UserRepository;
+import com.vela.roles.Permission;
 import com.vela.security.AccessRules;
 import com.vela.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
@@ -23,8 +24,10 @@ import java.util.*;
 /**
  * Leave requests.
  * <ul>
- *   <li>Stylists ask; the salon manager (or an admin) approves or rejects.</li>
- *   <li>Students ask; their assigned stylist (mentor) or the salon manager (or an admin) decides.</li>
+ *   <li>Stylists ask; people whose role may approve stylists' leave decide (by default the salon manager).</li>
+ *   <li>Students ask; people whose role may approve any student's leave decide (by default the manager), or
+ *       their assigned stylist (mentor) when that stylist's role may approve their own students' leave.</li>
+ *   <li>Admins may decide anything. See {@link Permission}.</li>
  *   <li>Approved stylist leave blocks bookings with that stylist on those days.</li>
  * </ul>
  */
@@ -45,10 +48,6 @@ public class LeaveService {
 
     private static boolean isAdmin(UserPrincipal p) {
         return AccessRules.isAdmin(p);
-    }
-
-    private static boolean isManager(UserPrincipal p) {
-        return AccessRules.has(p, Role.ROLE_MANAGER);
     }
 
     private ZoneId zoneOf(Long salonId) {
@@ -111,33 +110,38 @@ public class LeaveService {
 
     // ------------------------------------------------------------------ decide
 
-    /** May this person approve or reject that request? */
+    private static boolean can(UserPrincipal p, Permission perm) {
+        return AccessRules.can(p, perm);
+    }
+
+    /** May this person approve or reject that request? Decided by the permissions of their role. */
     private boolean canDecide(UserPrincipal p, LeaveRequest l) {
         if (Objects.equals(l.getUserId(), p.getUserId())) return false;
         if (isAdmin(p)) return true;
-        boolean sameSalon = Objects.equals(l.getSalonId(), p.getSalonId());
-        if (isManager(p) && sameSalon) return true;
-        if ("ROLE_STUDENT".equals(l.getRequesterRole()) && AccessRules.has(p, Role.ROLE_STYLIST)) {
-            return mentors.findById(l.getUserId()).map(m -> Objects.equals(m.getMentorUserId(), p.getUserId())).orElse(false);
+        if (!Objects.equals(l.getSalonId(), p.getSalonId())) return false;
+        if ("ROLE_STUDENT".equals(l.getRequesterRole())) {
+            if (can(p, Permission.LEAVE_APPROVE_STUDENTS)) return true;
+            return can(p, Permission.LEAVE_APPROVE_MENTEES)
+                    && mentors.findById(l.getUserId()).map(m -> Objects.equals(m.getMentorUserId(), p.getUserId())).orElse(false);
         }
-        return false;
+        return can(p, Permission.LEAVE_APPROVE_STAFF);
     }
 
-    /** Pending requests this person decides: manager = their salon, mentor = their students, admin = all. */
+    /** Pending requests this person decides, from what their role allows. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> toReview() {
         UserPrincipal p = access.current();
         List<LeaveRequest> list;
         if (isAdmin(p) && p.getSalonId() == null) {
             list = leaves.findByStatusOrderByStartDateAsc(LeaveRequest.Status.PENDING);
-        } else if (isAdmin(p) || isManager(p)) {
+        } else if (isAdmin(p) || can(p, Permission.LEAVE_APPROVE_STAFF) || can(p, Permission.LEAVE_APPROVE_STUDENTS)) {
             list = leaves.findBySalonIdAndStatusOrderByStartDateAsc(p.getSalonId(), LeaveRequest.Status.PENDING);
-        } else if (AccessRules.has(p, Role.ROLE_STYLIST)) {
+        } else if (can(p, Permission.LEAVE_APPROVE_MENTEES)) {
             List<Long> mentees = mentors.findByMentorUserId(p.getUserId()).stream().map(StudentMentor::getStudentUserId).toList();
             list = mentees.isEmpty() ? List.of()
                     : leaves.findByUserIdInAndStatusOrderByStartDateAsc(mentees, LeaveRequest.Status.PENDING);
         } else {
-            throw new AccessDeniedException("Only managers and mentor stylists review leave");
+            return List.of();
         }
         return list.stream().filter(l -> canDecide(p, l)).map(l -> json(l, affectedBookings(l))).toList();
     }
@@ -149,8 +153,8 @@ public class LeaveService {
         if (Objects.equals(l.getUserId(), p.getUserId())) throw new AccessDeniedException("You can't decide your own leave");
         if (!canDecide(p, l)) {
             throw new AccessDeniedException("ROLE_STUDENT".equals(l.getRequesterRole())
-                    ? "Only this student's mentor stylist or the salon manager can decide"
-                    : "Only the salon manager can decide a stylist's leave");
+                    ? "Your role doesn't allow approving this student's leave"
+                    : "Your role doesn't allow approving stylists' leave");
         }
         if (l.getStatus() != LeaveRequest.Status.PENDING) {
             throw new IllegalArgumentException("This request was already " + l.getStatus().name().toLowerCase());
@@ -178,14 +182,15 @@ public class LeaveService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> salonCalendar(LocalDate from, LocalDate to, Long salonId) {
         UserPrincipal p = access.current();
-        if (!isAdmin(p) && !isManager(p) && !AccessRules.has(p, Role.ROLE_STYLIST)) {
-            throw new AccessDeniedException("Only salon staff can see who is on leave");
+        boolean decides = can(p, Permission.LEAVE_APPROVE_STAFF) || can(p, Permission.LEAVE_APPROVE_STUDENTS);
+        if (!isAdmin(p) && !decides && !can(p, Permission.LEAVE_VIEW)) {
+            throw new AccessDeniedException("Your role doesn't allow seeing who is on leave");
         }
         Long salon = isAdmin(p) && salonId != null ? salonId : p.getSalonId();
         if (salon == null) return List.of();
         LocalDate f = from != null ? from : LocalDate.now(zoneOf(salon));
         LocalDate t = to != null ? to : f.plusDays(30);
-        boolean seePending = isAdmin(p) || isManager(p);
+        boolean seePending = isAdmin(p) || decides;
         return leaves.salonCalendar(salon, f, t, seePending ? OPEN : List.of(LeaveRequest.Status.APPROVED)).stream()
                 .map(l -> json(l, null)).toList();
     }
@@ -212,7 +217,7 @@ public class LeaveService {
     @Transactional(readOnly = true)
     public Map<String, Object> mentorBoard(Long salonId) {
         UserPrincipal p = access.current();
-        if (!isAdmin(p) && !isManager(p)) throw new AccessDeniedException("Only managers assign mentors");
+        if (!can(p, Permission.MENTORS_ASSIGN)) throw new AccessDeniedException("Your role doesn't allow assigning mentors");
         Long salon = isAdmin(p) && salonId != null ? salonId : p.getSalonId();
         if (salon == null) throw new IllegalArgumentException("Pick a salon");
         List<Map<String, Object>> students = new ArrayList<>();
@@ -246,7 +251,7 @@ public class LeaveService {
     @Transactional
     public Map<String, Object> assignMentor(Long studentId, Long mentorId) {
         UserPrincipal p = access.current();
-        if (!isAdmin(p) && !isManager(p)) throw new AccessDeniedException("Only managers assign mentors");
+        if (!can(p, Permission.MENTORS_ASSIGN)) throw new AccessDeniedException("Your role doesn't allow assigning mentors");
         User student = users.findById(studentId).orElseThrow(() -> new IllegalArgumentException("Student not found"));
         if (!student.hasRole(Role.ROLE_STUDENT)) throw new IllegalArgumentException(student.getFullName() + " is not a student");
         Long salon = student.getSalon() != null ? student.getSalon().getSalonId() : null;

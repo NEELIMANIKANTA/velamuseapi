@@ -30,22 +30,22 @@ public interface UserController {
     ResponseEntity<ApiResponse<UserResponse>> getUserById(@PathVariable("userId") Long userId);
 
     @PostMapping
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER') or hasRole('ADMIN') or hasRole('MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
     ResponseEntity<ApiResponse<UserResponse>> createUser(@Valid @RequestBody UserCreateRequest request);
 
     @PutMapping("/{userId}")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER') or hasRole('ADMIN') or hasRole('MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
     ResponseEntity<ApiResponse<UserResponse>> updateUser(
             @PathVariable("userId") Long userId,
             @Valid @RequestBody UserUpdateRequest request
     );
 
     @DeleteMapping("/{userId}")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER') or hasRole('ADMIN') or hasRole('MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
     ResponseEntity<ApiResponse<String>> deleteUser(@PathVariable("userId") Long userId);
 
     @PatchMapping("/{userId}/toggle-status")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER') or hasRole('ADMIN') or hasRole('MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
     ResponseEntity<ApiResponse<UserResponse>> toggleStatus(@PathVariable("userId") Long userId);
 
     @GetMapping("/roles")

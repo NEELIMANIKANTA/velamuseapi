@@ -36,61 +36,61 @@ public class HomeController {
     // ---------------------------------------------------------------- admins and salon managers
 
     @GetMapping("/api/v1/home/banners")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> banners(@RequestParam(value = "salonId", required = false) Long salonId) {
         return ok(home.manageBanners(salonId), "Slides");
     }
 
     @PostMapping("/api/v1/home/banners")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> createBanner(@RequestBody HomeContentService.BannerInput in) {
         return ok(home.saveBanner(null, in), "Slide added");
     }
 
     @PutMapping("/api/v1/home/banners/{id}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> updateBanner(@PathVariable("id") Long id, @RequestBody HomeContentService.BannerInput in) {
         return ok(home.saveBanner(id, in), "Slide saved");
     }
 
     @DeleteMapping("/api/v1/home/banners/{id}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> deleteBanner(@PathVariable("id") Long id) {
         return ok(home.deleteBanner(id), "Slide removed");
     }
 
     @GetMapping("/api/v1/packages/manage")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> managePackages(@RequestParam(value = "salonId", required = false) Long salonId) {
         return ok(home.managePackages(salonId), "Packages");
     }
 
     @PostMapping("/api/v1/packages")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> createPackage(@RequestBody HomeContentService.PackageInput in) {
         return ok(home.savePackage(null, in), "Package added");
     }
 
     @PutMapping("/api/v1/packages/{id}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> updatePackage(@PathVariable("id") Long id, @RequestBody HomeContentService.PackageInput in) {
         return ok(home.savePackage(id, in), "Package saved");
     }
 
     @DeleteMapping("/api/v1/packages/{id}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> deletePackage(@PathVariable("id") Long id) {
         return ok(home.deletePackage(id), "Package removed");
     }
 
     @PostMapping("/api/v1/packages/{id}/grant")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> grant(@PathVariable("id") Long id, @RequestBody PackagePurchaseService.GrantInput in) {
         return ok(purchases.grant(id, in), "Package given");
     }
 
     @GetMapping("/api/v1/packages/{id}/holders")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> holders(@PathVariable("id") Long id) {
         return ok(purchases.holders(id), "Package holders");
     }

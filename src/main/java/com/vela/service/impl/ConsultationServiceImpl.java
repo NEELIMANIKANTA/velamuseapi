@@ -400,6 +400,24 @@ public class ConsultationServiceImpl implements ConsultationService {
 
     // ------------------------------------------------------------------ student supervision
 
+    private com.vela.roles.PermissionResolver permissionResolver;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setPermissionResolver(com.vela.roles.PermissionResolver permissionResolver) {
+        this.permissionResolver = permissionResolver;
+    }
+
+    /** Everyone in the salon who may approve it: managers, and licensed stylists whose role allows it. */
+    private void tellSupervisors(ConsultationRecord r, UserPrincipal p) {
+        if (notifier == null || permissionResolver == null || p.getSalonId() == null) return;
+        for (com.vela.entity.User u : permissionResolver.staffWith(p.getSalonId(), com.vela.roles.Permission.CONSULT_APPROVE)) {
+            if (u.getUserId().equals(p.getUserId())) continue;
+            if (!u.hasRole(Role.ROLE_MANAGER) && !StylistLicenseController.isLicensedProfessional(u)) continue;
+            notifier.inbox(u.getUserId(), "CONSULTATION", "Consultation waiting for approval",
+                    p.getFullName() + " sent a consultation for your approval.", "supervision");
+        }
+    }
+
     @Override
     @Transactional
     public Map<String, Object> requestSupervision(String id, Map<String, Object> caseJson, UserPrincipal p) {
@@ -423,6 +441,7 @@ public class ConsultationServiceImpl implements ConsultationService {
             r.setSupervisionDecidedAt(null);
             r.setSupervisionNote(null);
             consultations.save(r);
+            tellSupervisors(r, p);
         }
         return supervisionOf(r);
     }
@@ -505,10 +524,14 @@ public class ConsultationServiceImpl implements ConsultationService {
         return supervisionOf(r);
     }
 
-    /** Licensed stylist or manager (admins too) may supervise students. */
+    /** People whose role may approve student consultations; stylists also need a verified licence. Admins always. */
     private void requireSupervisor(UserPrincipal p) {
         requireUser(p);
-        if (isAdmin(p) || hasRole(p, Role.ROLE_MANAGER)) return;
+        if (isAdmin(p)) return;
+        if (!com.vela.security.AccessRules.can(p, com.vela.roles.Permission.CONSULT_APPROVE)) {
+            throw new AccessDeniedException("Your role doesn't allow approving student consultations");
+        }
+        if (hasRole(p, Role.ROLE_MANAGER)) return;
         if (hasRole(p, Role.ROLE_STYLIST)
                 && StylistLicenseController.isLicensedProfessional(users.findById(p.getUserId()).orElse(null))) return;
         if (hasRole(p, Role.ROLE_STYLIST)) throw StylistLicenseController.notLicensed();
@@ -684,8 +707,8 @@ public class ConsultationServiceImpl implements ConsultationService {
     @Transactional
     public int setChairCount(Long salonId, int count, UserPrincipal p) {
         requireUser(p);
-        if (!isAdmin(p) && !hasRole(p, Role.ROLE_MANAGER)) {
-            throw new AccessDeniedException("Only salon managers and admins can change the chair count");
+        if (!com.vela.security.AccessRules.can(p, com.vela.roles.Permission.SALON_SETTINGS)) {
+            throw new AccessDeniedException("Your role doesn't allow changing the chairs");
         }
         long key = chairSalonKey(salonId, p);
         int clamped = Math.max(1, Math.min(MAX_CHAIRS, count));

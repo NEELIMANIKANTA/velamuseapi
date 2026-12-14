@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CustomUserDetailsService implements UserDetailsService {
 
     private final UserRepository userRepository;
+    private final com.vela.roles.PermissionResolver permissions;
 
     @Override
     @Transactional(readOnly = true)
@@ -21,6 +22,6 @@ public class CustomUserDetailsService implements UserDetailsService {
         String cleanEmail = email != null ? email.trim().toLowerCase() : "";
         User user = userRepository.findByEmail(cleanEmail)
                 .orElseThrow(() -> new UsernameNotFoundException("Invalid username and password"));
-        return new UserPrincipal(user);
+        return new UserPrincipal(user, permissions.effective(user));
     }
 }

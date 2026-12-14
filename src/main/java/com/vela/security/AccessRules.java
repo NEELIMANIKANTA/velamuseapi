@@ -45,6 +45,17 @@ public class AccessRules {
         return has(p, Role.ROLE_ADMIN);
     }
 
+    /** Admins may do everything; everyone else needs the permission from their role. */
+    public static boolean can(UserPrincipal p, com.vela.roles.Permission permission) {
+        return isAdmin(p) || p.getPermissions().contains(permission);
+    }
+
+    public void require(com.vela.roles.Permission permission) {
+        if (!can(current(), permission)) {
+            throw new AccessDeniedException("Your role doesn't allow this: " + permission.label().toLowerCase());
+        }
+    }
+
     /** A student with no stylist / manager / admin role: needs a supervisor's approval. */
     public static boolean isStudentOnly(UserPrincipal p) {
         return has(p, Role.ROLE_STUDENT)

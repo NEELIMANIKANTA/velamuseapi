@@ -100,7 +100,7 @@ public class AiUsageService {
     public Map<String, Object> report(int days, Long salonFilter) {
         UserPrincipal p = access.current();
         boolean admin = AccessRules.isAdmin(p);
-        if (!admin && !AccessRules.has(p, Role.ROLE_MANAGER)) throw new AccessDeniedException("Only admins and managers can see AI usage");
+        if (!admin && !AccessRules.can(p, com.vela.roles.Permission.ANALYTICS_VIEW)) throw new AccessDeniedException("Your role doesn't allow seeing AI usage");
         Long salon = admin ? salonFilter : p.getSalonId();
         int span = Math.max(1, Math.min(days, 365));
         AiProviderConfig cfg = config();

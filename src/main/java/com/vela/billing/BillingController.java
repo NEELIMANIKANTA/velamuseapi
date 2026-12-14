@@ -139,19 +139,19 @@ public class BillingController {
     }
 
     @PostMapping("/plans")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_MEMBERSHIPS_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> createPlan(@RequestBody BillingService.PlanRequest r) {
         return ok(billing.savePlan(null, r), "Plan created");
     }
 
     @PutMapping("/plans/{id}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_MEMBERSHIPS_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> updatePlan(@PathVariable("id") Long id, @RequestBody BillingService.PlanRequest r) {
         return ok(billing.savePlan(id, r), "Plan saved");
     }
 
     @DeleteMapping("/plans/{id}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_MEMBERSHIPS_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> deletePlan(@PathVariable("id") Long id) {
         return ok(billing.deletePlan(id), "Plan removed");
     }

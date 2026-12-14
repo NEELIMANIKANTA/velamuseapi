@@ -34,7 +34,7 @@ public interface AuthController {
                                                          @Valid @RequestBody SwitchRoleRequest request);
 
     @PostMapping("/users/{userId}/roles")
-    @PreAuthorize("hasRole('ROLE_ADMIN') or hasRole('ROLE_MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
     ResponseEntity<ApiResponse<UserResponse>> assignRoles(@PathVariable("userId") Long userId,
                                                           @RequestBody Set<Role> roles);
 
@@ -45,7 +45,7 @@ public interface AuthController {
     ResponseEntity<ApiResponse<UserDeviceListResponse>> getMyDevices(Authentication authentication);
 
     @GetMapping("/users/{userId}/devices")
-    @PreAuthorize("hasRole('ROLE_ADMIN') or hasRole('ROLE_MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
     ResponseEntity<ApiResponse<UserDeviceListResponse>> getUserDevices(@PathVariable("userId") Long userId);
 
     @PostMapping("/devices/{deviceId}/deactivate")

@@ -37,25 +37,25 @@ public class StyleController {
     }
 
     @GetMapping("/api/v1/styles/manage")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> manage(@RequestParam(value = "salonId", required = false) Long salonId) {
         return ok(gallery.manage(salonId), "Style gallery");
     }
 
     @PostMapping("/api/v1/styles")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> create(@RequestBody StyleGalleryService.LookInput in) {
         return ok(gallery.save(null, in), "Look added");
     }
 
     @PutMapping("/api/v1/styles/{id}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> update(@PathVariable("id") Long id, @RequestBody StyleGalleryService.LookInput in) {
         return ok(gallery.save(id, in), "Look saved");
     }
 
     @DeleteMapping("/api/v1/styles/{id}")
-    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','ROLE_MANAGER')")
+    @PreAuthorize("hasAnyAuthority('ROLE_ADMIN','PERM_CONTENT_MANAGE')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> delete(@PathVariable("id") Long id) {
         return ok(gallery.delete(id), "Look removed");
     }

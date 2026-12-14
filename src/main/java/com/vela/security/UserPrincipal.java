@@ -9,7 +9,6 @@ import org.springframework.security.core.userdetails.UserDetails;
 
 import java.util.Collection;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 @Getter
 public class UserPrincipal implements UserDetails {
@@ -24,8 +23,14 @@ public class UserPrincipal implements UserDetails {
     private final boolean active;
     private final java.time.LocalDateTime passwordChangedAt;
     private final Collection<? extends GrantedAuthority> authorities;
+    /** What this person may do (custom role or built-in defaults). Empty on principals made only to sign a token. */
+    private final Set<com.vela.roles.Permission> permissions;
 
     public UserPrincipal(User user) {
+        this(user, Set.of());
+    }
+
+    public UserPrincipal(User user, Set<com.vela.roles.Permission> permissions) {
         this.userId = user.getUserId();
         this.salonId = user.getSalon() != null ? user.getSalon().getSalonId() : null;
         this.email = user.getEmail();
@@ -36,11 +41,15 @@ public class UserPrincipal implements UserDetails {
                 (user.getRoles() != null && !user.getRoles().isEmpty() ? user.getRoles().iterator().next() : Role.ROLE_CLIENT);
         this.active = user.isActive();
         this.passwordChangedAt = user.getPasswordChangedAt();
-        this.authorities = user.getRoles() != null
-                ? user.getRoles().stream()
-                .map(r -> new SimpleGrantedAuthority(r.name()))
-                .collect(Collectors.toSet())
-                : Set.of(new SimpleGrantedAuthority(Role.ROLE_CLIENT.name()));
+        this.permissions = permissions != null ? Set.copyOf(permissions) : Set.of();
+        Set<GrantedAuthority> auth = new java.util.HashSet<>();
+        if (user.getRoles() != null) {
+            user.getRoles().forEach(r -> auth.add(new SimpleGrantedAuthority(r.name())));
+        } else {
+            auth.add(new SimpleGrantedAuthority(Role.ROLE_CLIENT.name()));
+        }
+        this.permissions.forEach(p -> auth.add(new SimpleGrantedAuthority(p.authority())));
+        this.authorities = Set.copyOf(auth);
     }
 
     @Override

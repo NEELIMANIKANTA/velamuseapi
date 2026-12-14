@@ -77,7 +77,7 @@ public class StylistLicenseController {
 
     /** Manager (own salon) or admin confirms the license with the state board. */
     @PostMapping("/{userId}/license/verify")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
     @Transactional
     public ResponseEntity<ApiResponse<UserResponse>> verify(@PathVariable("userId") Long userId) {
         UserPrincipal me = accessRules.current();
@@ -97,7 +97,7 @@ public class StylistLicenseController {
 
     /** Withdraw a verification (e.g. license suspended). The stylist can no longer sign. */
     @DeleteMapping("/{userId}/license/verify")
-    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('ROLE_MANAGER')")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
     @Transactional
     public ResponseEntity<ApiResponse<UserResponse>> unverify(@PathVariable("userId") Long userId) {
         UserPrincipal me = accessRules.current();
