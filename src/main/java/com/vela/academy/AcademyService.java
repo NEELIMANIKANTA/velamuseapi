@@ -136,6 +136,7 @@ public class AcademyService {
     private final com.vela.roles.PermissionResolver permissions;
     private final ClassService classService;
     private final PracticeActivityRepository activityRepo;
+    private final ServiceCounter serviceCounter;
 
     // ------------------------------------------------------------------ who is who
 
@@ -509,6 +510,8 @@ public class AcademyService {
         s.setGradedByName(p.getFullName());
         s.setGradedAt(LocalDateTime.now());
         PracticeSubmission saved = practice.save(s);
+        // Graded practice of a listed activity counts toward the student's practical totals.
+        serviceCounter.fromPractice(saved, p.getUserId(), p.getFullName());
         notifier.inbox(saved.getStudentUserId(), "PRACTICE", "Practice graded: " + grade + " of 5",
                 p.getFullName() + " graded \"" + saved.getTitle() + "\". Open Practice to read the feedback.", "practice");
         return practiceJson(saved);
@@ -636,6 +639,9 @@ public class AcademyService {
         m.put("salonId", salon);
         m.put("custom", !rows.isEmpty());
         m.put("activities", rows.isEmpty() ? DEFAULT_ACTIVITIES : rows.stream().map(PracticeActivity::getName).toList());
+        Map<String, Integer> goals = new LinkedHashMap<>();
+        for (PracticeActivity a : rows) if (a.getGoal() != null) goals.put(a.getName(), a.getGoal());
+        m.put("goals", goals);
         m.put("canEdit", salon != null && AccessRules.can(p, com.vela.roles.Permission.LESSONS_MANAGE));
         return m;
     }
@@ -643,6 +649,12 @@ public class AcademyService {
     /** Replaces the school's list; an empty list goes back to the suggested one. */
     @Transactional
     public Map<String, Object> saveActivities(List<String> names) {
+        return saveActivities(names, null);
+    }
+
+    /** Replaces the school's list and its practical goals (name to count; missing or 0 = no goal). */
+    @Transactional
+    public Map<String, Object> saveActivities(List<String> names, Map<String, Integer> goals) {
         UserPrincipal p = lessonManager();
         Long salon = p.getSalonId();
         if (salon == null) throw new IllegalArgumentException("The activity list belongs to a salon");
@@ -655,8 +667,15 @@ public class AcademyService {
         }
         if (clean.size() > 60) throw new IllegalArgumentException("Keep the list to 60 activities or fewer");
         activityRepo.deleteBySalonId(salon);
+        Map<String, Integer> goalByName = new HashMap<>();
+        if (goals != null) goals.forEach((k, v) -> {
+            if (k == null || v == null || v <= 0) return;
+            if (v > 10000) throw new IllegalArgumentException("Keep each goal at 10,000 or less");
+            goalByName.put(k.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT), v);
+        });
         for (int i = 0; i < clean.size(); i++) {
-            activityRepo.save(PracticeActivity.builder().salonId(salon).name(clean.get(i)).sortOrder(i).build());
+            activityRepo.save(PracticeActivity.builder().salonId(salon).name(clean.get(i)).sortOrder(i)
+                    .goal(goalByName.get(clean.get(i).toLowerCase(Locale.ROOT))).build());
         }
         return activities(null);
     }

@@ -74,6 +74,14 @@ public class ConsultationServiceImpl implements ConsultationService {
         this.notifier = notifier;
     }
 
+    /** Counts a student's signed real-client consultation toward their practical totals. */
+    private com.vela.academy.ServiceCounter serviceCounter;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setServiceCounter(com.vela.academy.ServiceCounter serviceCounter) {
+        this.serviceCounter = serviceCounter;
+    }
+
     /**
      * Results a supervisor reviews. Once a student sends the consultation for approval, these
      * can only be changed by the supervisor (the student may still add confidence ratings,
@@ -340,6 +348,10 @@ public class ConsultationServiceImpl implements ConsultationService {
                 canonical(agreement), clientName, record.getClientSignature(), record.getStylistSignature(),
                 record.getConsentVersion(), signedAt.toString())));
         consultations.save(record);
+        if (AccessRules.isStudentOnly(p) && serviceCounter != null) {
+            serviceCounter.fromConsultation(id, record.getSalonId(), p.getUserId(), p.getFullName(),
+                    str(caseJson.get("service")), professionalName, professionalId);
+        }
         return signatureSummary(record, false);
     }
 

@@ -8,6 +8,10 @@ public interface PracticeSubmissionRepository extends JpaRepository<PracticeSubm
 
     List<PracticeSubmission> findByStudentUserIdOrderByCreatedAtDesc(Long studentUserId);
 
+    List<PracticeSubmission> findByStudentUserIdIn(java.util.Collection<Long> studentUserIds);
+
+    List<PracticeSubmission> findBySalonId(Long salonId);
+
     List<PracticeSubmission> findBySalonIdAndStatusOrderByCreatedAtAsc(Long salonId, PracticeSubmission.Status status);
 
     List<PracticeSubmission> findByStatusOrderByCreatedAtAsc(PracticeSubmission.Status status);

@@ -10,6 +10,10 @@ public interface LessonAssignmentRepository extends JpaRepository<LessonAssignme
 
     List<LessonAssignment> findByLessonId(Long lessonId);
 
+    List<LessonAssignment> findByStudentUserIdIn(java.util.Collection<Long> studentUserIds);
+
+    List<LessonAssignment> findBySalonId(Long salonId);
+
     long countByLessonId(Long lessonId);
 
     boolean existsByLessonIdAndStudentUserId(Long lessonId, Long studentUserId);

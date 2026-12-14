@@ -187,7 +187,8 @@ public class AcademyController {
 
     public record PracticeRequest(Long assignmentId, String title, String videoId, List<String> photoIds, String activity) {}
 
-    public record ActivitiesRequest(List<String> activities) {}
+    /** goals: activity name to practical goal (optional). */
+    public record ActivitiesRequest(List<String> activities, Map<String, Integer> goals) {}
 
     @GetMapping("/activities")
     public ResponseEntity<ApiResponse<Map<String, Object>>> activities(@RequestParam(name = "salonId", required = false) Long salonId) {
@@ -196,7 +197,7 @@ public class AcademyController {
 
     @PutMapping("/activities")
     public ResponseEntity<ApiResponse<Map<String, Object>>> saveActivities(@RequestBody ActivitiesRequest r) {
-        return ResponseEntity.ok(ApiResponse.ok(academy.saveActivities(r.activities()), "Practice activities saved"));
+        return ResponseEntity.ok(ApiResponse.ok(academy.saveActivities(r.activities(), r.goals()), "Practice activities saved"));
     }
 
     /** A lesson file (kind FILE: PDF, picture, slides, document) or a practice photo (kind PHOTO). */
