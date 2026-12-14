@@ -36,6 +36,7 @@ public class EmailService {
     public static final String PASSWORD_CHANGED = "PASSWORD_CHANGED";
     public static final String TEST_EMAIL = "TEST_EMAIL";
     public static final String CONSULTATION_SUMMARY = "CONSULTATION_SUMMARY";
+    public static final String BUSINESS_MESSAGE = "BUSINESS_MESSAGE";
 
     /** Length of the template body columns (above 65,535, so MySQL uses MEDIUMTEXT). */
     public static final int BODY_COLUMN_LENGTH = 200_000;
@@ -142,7 +143,24 @@ public class EmailService {
                     {{summaryLink}}
 
                     {{salonName}} · {{appName}}""",
-                    "name,salonName,date,services,clientSummary,summaryLink,days,appName,supportEmail")
+                    "name,salonName,date,services,clientSummary,summaryLink,days,appName,supportEmail"),
+            new Default(BUSINESS_MESSAGE, "Announcement or reminder",
+                    "Sent when a school or salon emails an announcement or reminder to its staff and students.",
+                    "{{title}}",
+                    """
+                    <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#241C16">
+                      <h2 style="font-family:Georgia,serif;font-weight:600">{{title}}</h2>
+                      <p>Hi {{name}},</p>
+                      <p style="white-space:pre-line">{{message}}</p>
+                      <p style="font-size:13px;color:#6B5E52">From {{senderName}} at {{salonName}}. You can also read it in the {{appName}} app.</p>
+                    </div>""",
+                    """
+                    Hi {{name}},
+
+                    {{message}}
+
+                    From {{senderName}} at {{salonName}}. You can also read it in the {{appName}} app.""",
+                    "name,title,message,senderName,salonName,appName,supportEmail")
     );
 
     /**

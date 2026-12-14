@@ -36,6 +36,10 @@ public class PlatformFeatures {
     @Column(name = "practice_mode")
     private Boolean practiceMode;
 
+    /** Students and stylists can share their portfolio outside their business. */
+    @Column(name = "portfolios")
+    private Boolean portfolios;
+
     @Column(name = "updated_by", length = 160)
     private String updatedBy;
 

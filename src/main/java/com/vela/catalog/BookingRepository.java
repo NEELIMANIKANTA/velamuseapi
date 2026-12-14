@@ -36,4 +36,8 @@ public interface BookingRepository extends JpaRepository<Booking, String> {
     List<Booking> findByStylistIdAndStatusAndBookingDateGreaterThanEqual(Long stylistId, Booking.Status status, LocalDate from);
 
     List<Booking> findByPaymentStatusAndPaymentExpiresAtBefore(String paymentStatus, java.time.LocalDateTime before);
+
+    /** Everyone who ever booked at this business. */
+    @org.springframework.data.jpa.repository.Query("select distinct b.clientUserId from Booking b where b.salonId = :salonId and b.clientUserId is not null")
+    List<Long> clientIdsAtSalon(@org.springframework.data.repository.query.Param("salonId") Long salonId);
 }

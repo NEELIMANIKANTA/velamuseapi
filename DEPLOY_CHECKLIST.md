@@ -96,6 +96,13 @@ OPENAI_API_KEY=
       "Confirm attendance and hours" permission once; if a school removes it later, it stays removed.
       Ask each school director to open **Attendance & hours → School rules** and set their state's
       required hours (default 1500) before students start clocking in.
+- [ ] Growth features (portfolios, client search, announcements, imports): the tables `salon_features`,
+      `pro_profile`, `portfolio_item` and `business_message` are created on start, plus a `portfolios`
+      column on the platform switches (empty means on). Every business starts with all its switches on.
+      Existing **Manager** and **Instructor** roles get the new "Send announcements and reminders"
+      permission once. The "Announcement or reminder" email template is added automatically.
+      Portfolio share links use the web address set for billing (`/p/<link>`), so check it is the real
+      site address. Announcements to clients go to the app only (no email) until marketing is decided.
 
 ## 6. Mobile app: build
 

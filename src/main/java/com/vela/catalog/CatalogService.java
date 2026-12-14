@@ -319,7 +319,7 @@ public class CatalogService {
     /** Active salons with today's hours, nearest first when a location is given. */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> publicSalons(Double lat, Double lng) {
-        return salonsInternal(lat, lng);
+        return salonsInternal(lat, lng, Set.of());
     }
 
     @Transactional(readOnly = true)
@@ -437,14 +437,24 @@ public class CatalogService {
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> salons(Double lat, Double lng) {
-        access.current();
-        return salonsInternal(lat, lng);
+        UserPrincipal p = access.current();
+        if (isAdmin(p)) return salonsInternal(lat, lng, null);
+        // A business that turned discovery off still shows to its own people and to clients who visit it.
+        Set<Long> keep = new HashSet<>();
+        if (p.getSalonId() != null) keep.add(p.getSalonId());
+        for (Booking b : bookings.findByClientUserIdOrderByBookingDateDescStartTimeDesc(p.getUserId())) {
+            if (b.getSalonId() != null) keep.add(b.getSalonId());
+        }
+        return salonsInternal(lat, lng, keep);
     }
 
-    private List<Map<String, Object>> salonsInternal(Double lat, Double lng) {
+    /** {@code keep}: hidden businesses to show anyway; null shows every business (admins). */
+    private List<Map<String, Object>> salonsInternal(Double lat, Double lng, Set<Long> keep) {
         boolean located = lat != null && lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+        Set<Long> hidden = keep == null ? Set.of() : features.hiddenSalons();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Salon s : salons.findByActive(true)) {
+            if (hidden.contains(s.getSalonId()) && !keep.contains(s.getSalonId())) continue;
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("salonId", s.getSalonId());
             m.put("name", s.getName());
@@ -797,7 +807,7 @@ public class CatalogService {
         // Someone using the app as a Client books like any client (and pays the studio's deposit),
         // even if they also hold a staff role.
         boolean staff = isStaff(p) && p.getActiveRole() != Role.ROLE_CLIENT;
-        if (!staff && !features.bookingOn()) {
+        if (!staff && !features.bookingOn(salonId)) {
             throw new IllegalArgumentException("Online booking isn't available right now. Please contact the studio.");
         }
         if (staff && !isAdmin(p) && !Objects.equals(salonId, p.getSalonId())) {
@@ -1336,9 +1346,9 @@ public class CatalogService {
 
     @Transactional
     public Map<String, Object> addReview(String bookingId, Integer rating, String text) {
-        if (!features.reviewsOn()) throw new IllegalArgumentException("Reviews aren't available right now.");
         UserPrincipal p = access.current();
         Booking b = bookings.findById(bookingId).orElseThrow(() -> new IllegalArgumentException("Booking not found"));
+        if (!features.reviewsOn(b.getSalonId())) throw new IllegalArgumentException("Reviews aren't available right now.");
         if (!Objects.equals(b.getClientUserId(), p.getUserId())) throw new AccessDeniedException("You can only review your own visits");
         if (b.getStatus() != Booking.Status.COMPLETED) throw new IllegalArgumentException("You can review a visit after it is completed");
         if (reviews.existsByBookingId(bookingId)) throw new IllegalArgumentException("You already reviewed this visit");

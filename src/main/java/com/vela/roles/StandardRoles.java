@@ -40,7 +40,7 @@ public class StandardRoles {
 
     public static Set<Permission> instructorDefaults() {
         return EnumSet.of(Permission.LEAVE_VIEW, Permission.CONSULT_APPROVE, Permission.LESSONS_MANAGE, Permission.PRACTICE_GRADE,
-                Permission.FLOOR_HELP, Permission.ATTENDANCE_CONFIRM);
+                Permission.FLOOR_HELP, Permission.ATTENDANCE_CONFIRM, Permission.MESSAGES_SEND);
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -68,7 +68,8 @@ public class StandardRoles {
     }
 
     /** Permissions added after the first school roles were made; existing standard roles get them once. */
-    static final Set<Permission> ADDED_LATER = EnumSet.of(Permission.FLOOR_HELP, Permission.ATTENDANCE_CONFIRM);
+    static final Set<Permission> ADDED_LATER = EnumSet.of(Permission.FLOOR_HELP, Permission.ATTENDANCE_CONFIRM,
+            Permission.MESSAGES_SEND);
 
     private static String names(Set<Permission> s) {
         return s.stream().map(Enum::name).sorted().collect(Collectors.joining(","));

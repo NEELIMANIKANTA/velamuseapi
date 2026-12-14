@@ -37,6 +37,9 @@ public enum Permission {
     ATTENDANCE_CONFIRM("Students", "Confirm attendance and hours",
             "Confirm students' clock-ins and missed days, add or correct hours, and move students along the roadmap.",
             Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER)),
+    MESSAGES_SEND("Salon", "Send announcements and reminders",
+            "Send announcements and scheduled reminders. Managers and directors can reach staff, students and clients; instructors reach students.",
+            Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER)),
 
     TEAM_MANAGE("Salon", "Manage the team", "Add, edit and deactivate team members, verify licences and change their roles.",
             Set.of(Role.ROLE_MANAGER), Set.of(Role.ROLE_MANAGER)),
