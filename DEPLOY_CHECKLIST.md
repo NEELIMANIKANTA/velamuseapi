@@ -91,6 +91,11 @@ OPENAI_API_KEY=
 - [ ] Check there is at least one real admin account. (Public sign-up can no longer create admins;
       promote one in the database if needed:
       `UPDATE user_roles SET role='ROLE_ADMIN' WHERE user_id=<id>;`.)
+- [ ] School records (attendance, hours, roadmap): the four `school_*` tables are created on start.
+      Each school's existing **School Director** and **Instructor** roles get the new
+      "Confirm attendance and hours" permission once; if a school removes it later, it stays removed.
+      Ask each school director to open **Attendance & hours → School rules** and set their state's
+      required hours (default 1500) before students start clocking in.
 
 ## 6. Mobile app: build
 

@@ -51,6 +51,10 @@ public class CustomRole {
     @Column(name = "permissions", length = 1000)
     private String permissions;
 
+    /** Standard roles: the default permissions already offered, so ones added in later releases are granted once. */
+    @Column(name = "defaults_offered", length = 1000)
+    private String defaultsOffered;
+
     @Column(name = "created_by_name", length = 150)
     private String createdByName;
 

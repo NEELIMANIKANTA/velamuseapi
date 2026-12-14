@@ -34,6 +34,9 @@ public enum Permission {
     FLOOR_HELP("Students", "Answer help requests and run the floor",
             "Get help requests from students and stylists, open the floor dashboard and set timers for others.",
             Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER)),
+    ATTENDANCE_CONFIRM("Students", "Confirm attendance and hours",
+            "Confirm students' clock-ins and missed days, add or correct hours, and move students along the roadmap.",
+            Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER)),
 
     TEAM_MANAGE("Salon", "Manage the team", "Add, edit and deactivate team members, verify licences and change their roles.",
             Set.of(Role.ROLE_MANAGER), Set.of(Role.ROLE_MANAGER)),
