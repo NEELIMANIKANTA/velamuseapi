@@ -88,7 +88,7 @@ public class ConsultationServiceImpl implements ConsultationService {
      * chair details and the visit time afterwards).
      */
     private static final Set<String> REVIEWED_FIELDS = Set.of(
-            "service", "servicePrice", "durationMinutes", "agreedFormula", "conflicts", "clarityScore",
+            "service", "services", "servicePrice", "durationMinutes", "agreedFormula", "conflicts", "clarityScore",
             "summary", "prescribedProducts", "clientSummary", "stylistConclusion", "imageAnalysisNotes", "notes",
             // the analysis written by hand (or edited) when the AI is off or failed
             "issuesPresent", "treatmentSuggestions", "foodAndDietSuggestions", "whatToDoToday", "maintenanceCycle",
@@ -350,7 +350,7 @@ public class ConsultationServiceImpl implements ConsultationService {
         consultations.save(record);
         if (AccessRules.isStudentOnly(p) && serviceCounter != null) {
             serviceCounter.fromConsultation(id, record.getSalonId(), p.getUserId(), p.getFullName(),
-                    str(caseJson.get("service")), professionalName, professionalId);
+                    serviceNames(caseJson), professionalName, professionalId);
         }
         return signatureSummary(record, false);
     }
@@ -713,6 +713,25 @@ public class ConsultationServiceImpl implements ConsultationService {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * The services of a consultation: the names in "services" (several in one visit, like cut + colour + blow-dry),
+     * or the single "service" from consultations made before that.
+     */
+    public static List<String> serviceNames(Map<String, Object> caseJson) {
+        List<String> out = new ArrayList<>();
+        Object list = caseJson == null ? null : caseJson.get("services");
+        if (list instanceof List<?> l) {
+            for (Object o : l) {
+                Object name = o instanceof Map<?, ?> m ? m.get("name") : o;
+                if (name != null && !String.valueOf(name).isBlank()) out.add(String.valueOf(name).trim());
+            }
+        }
+        if (out.isEmpty() && caseJson != null && caseJson.get("service") != null && !String.valueOf(caseJson.get("service")).isBlank()) {
+            out.add(String.valueOf(caseJson.get("service")).trim());
+        }
+        return out;
     }
 
     private boolean canSee(ConsultationRecord r, UserPrincipal p) {

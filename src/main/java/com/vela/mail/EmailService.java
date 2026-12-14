@@ -35,6 +35,7 @@ public class EmailService {
     public static final String PASSWORD_RESET = "PASSWORD_RESET";
     public static final String PASSWORD_CHANGED = "PASSWORD_CHANGED";
     public static final String TEST_EMAIL = "TEST_EMAIL";
+    public static final String CONSULTATION_SUMMARY = "CONSULTATION_SUMMARY";
 
     /** Length of the template body columns (above 65,535, so MySQL uses MEDIUMTEXT). */
     public static final int BODY_COLUMN_LENGTH = 200_000;
@@ -116,7 +117,32 @@ public class EmailService {
                     """
                     Email is working.
                     This test email from {{appName}} arrived, so password reset emails will reach people too.""",
-                    "appName")
+                    "appName"),
+            new Default(CONSULTATION_SUMMARY, "Consultation summary",
+                    "Sent when a stylist emails a client the summary of their signed consultation. The link expires.",
+                    "Your consultation summary from {{salonName}}",
+                    """
+                    <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#241C16">
+                      <h2 style="font-family:Georgia,serif;font-weight:600">Your consultation summary</h2>
+                      <p>Hi {{name}},</p>
+                      <p>Thank you for your visit to {{salonName}} on {{date}}. Here is the plan we agreed for {{services}}.</p>
+                      <p style="white-space:pre-line">{{clientSummary}}</p>
+                      <p style="margin:28px 0"><a href="{{summaryLink}}" style="background:#241C16;color:#ffffff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">See your full summary</a></p>
+                      <p style="font-size:13px;color:#6B5E52">You can print it or save it as a PDF from that page. The link works for {{days}} days.<br>{{summaryLink}}</p>
+                      <p style="font-size:13px;color:#6B5E52">{{salonName}} · {{appName}}</p>
+                    </div>""",
+                    """
+                    Hi {{name}},
+
+                    Thank you for your visit to {{salonName}} on {{date}}. Here is the plan we agreed for {{services}}.
+
+                    {{clientSummary}}
+
+                    See your full summary (you can print it or save it as a PDF; the link works for {{days}} days):
+                    {{summaryLink}}
+
+                    {{salonName}} · {{appName}}""",
+                    "name,salonName,date,services,clientSummary,summaryLink,days,appName,supportEmail")
     );
 
     /**

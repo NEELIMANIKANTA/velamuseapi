@@ -136,8 +136,10 @@ OPENAI_API_KEY=
 
 ## Known gaps (not blocking this release)
 
-- No PDF copy of signed consultations yet (the consent text promises one on request; the client can
-  view the signed record in Hair Journey).
+- Signed consultations now have a client summary (print / save as PDF, email, texted secure link,
+  30 days). Emailing it needs email set up (admin Email settings) and texting needs the Twilio settings;
+  without them staff see a clear message and can still copy the link. The links use the web address
+  in billing settings, so set it to the live web address before sending real links.
 - Service catalog, bookings and reviews still live only on the phone.
 - Audit logs are admin-only (no salon-scoped view for managers yet).
 - Have a lawyer review the e-signature and photo-consent wording before launch.

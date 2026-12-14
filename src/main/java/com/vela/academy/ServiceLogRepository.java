@@ -17,4 +17,6 @@ public interface ServiceLogRepository extends JpaRepository<ServiceLog, Long> {
     List<ServiceLog> findByStatusOrderByCreatedAtAsc(ServiceLog.Status status);
 
     Optional<ServiceLog> findFirstBySourceAndSourceId(ServiceLog.Source source, String sourceId);
+
+    List<ServiceLog> findBySourceAndSourceId(ServiceLog.Source source, String sourceId);
 }
