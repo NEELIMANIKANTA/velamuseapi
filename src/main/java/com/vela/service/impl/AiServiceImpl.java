@@ -59,6 +59,13 @@ public class AiServiceImpl implements AiService {
     @org.springframework.context.annotation.Lazy
     private com.vela.ai.AiUsageService usageLog;
 
+    /**
+     * Gemini "thinking" tokens for a consultation analysis: 0 = off (fastest), more = the model reasons before it
+     * answers (slower, and thinking tokens are billed as output). Connection tests never think.
+     */
+    @Value("${vela.ai.gemini.thinking-budget:0}")
+    private int consultationThinkingBudget;
+
     /** Tokens the provider reported for the last request on this thread: prompt, output, total. */
     private static final ThreadLocal<int[]> LAST_TOKENS = new ThreadLocal<>();
 
@@ -206,7 +213,7 @@ public class AiServiceImpl implements AiService {
         LAST_TOKENS.remove();
         try {
             String prompt = "Ping: respond with \"PONG\" in plain text";
-            if (GEMINI.equals(provider)) callGemini(key, model, prompt, List.of(), false, Duration.ofSeconds(15));
+            if (GEMINI.equals(provider)) callGemini(key, model, prompt, List.of(), false, 0, Duration.ofSeconds(15));
             else callOpenAi(key, model, prompt, List.of(), false, Duration.ofSeconds(15));
             result.put("success", true);
             result.put("message", "Connected to " + label(provider) + " (" + model + ") in "
@@ -229,7 +236,7 @@ public class AiServiceImpl implements AiService {
         // then send the finished consultation for approval. After that only the supervisor changes it.
         var caller = accessRules.current();
         billing.requireFeature(caller, "AI_ANALYSIS");
-        if (AccessRules.isStudentOnly(caller)
+        if (consultationService.isSupervised(caller)
                 && !consultationService.studentMayRunAi(req.getConsultationId(), caller.getUserId())) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Save this consultation first. Once it is sent for approval only your supervisor can change the results.");
@@ -257,7 +264,7 @@ public class AiServiceImpl implements AiService {
         String text;
         try {
             text = gemini
-                    ? callGemini(key, model, req.getPrompt(), images, true, Duration.ofSeconds(90))
+                    ? callGemini(key, model, req.getPrompt(), images, true, Math.max(0, consultationThinkingBudget), Duration.ofSeconds(90))
                     : callOpenAi(key, model, req.getPrompt(), images, true, Duration.ofSeconds(90));
         } catch (RuntimeException e) {
             logUsage("CONSULTATION", req.getSalonId(), req.getConsultationId(), cfg.getProvider(), model, images.size(), start, false, e.getMessage());
@@ -306,7 +313,7 @@ public class AiServiceImpl implements AiService {
     // ------------------------------------------------------------------ providers
 
     private String callGemini(String key, String model, String prompt, List<String> images,
-                              boolean jsonOutput, Duration timeout) {
+                              boolean jsonOutput, int thinkingBudget, Duration timeout) {
         List<Map<String, Object>> parts = new ArrayList<>();
         for (String img : images) {
             parts.add(Map.of("inline_data", Map.of("mime_type", "image/jpeg", "data", img)));
@@ -319,7 +326,7 @@ public class AiServiceImpl implements AiService {
             payload.put("generationConfig", Map.of(
                     "responseMimeType", "application/json",
                     "temperature", 0.2,
-                    "thinkingConfig", Map.of("thinkingBudget", 0)));
+                    "thinkingConfig", Map.of("thinkingBudget", thinkingBudget)));
         }
 
         String url = "https://generativelanguage.googleapis.com/v1beta/models/"

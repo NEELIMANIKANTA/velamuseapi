@@ -29,8 +29,18 @@ public class Lesson {
     @Column(length = 1000)
     private String description;
 
-    @Column(name = "video_id", nullable = false, length = 36)
+    /** The lesson video; null for a lesson that is files only. */
+    @Column(name = "video_id", length = 36)
     private String videoId;
+
+    /** Lesson files (PDFs, pictures, slides, documents): academy_videos ids of kind FILE, comma separated, in order. */
+    @Column(name = "file_ids", length = 1000)
+    private String fileIds;
+
+    public java.util.List<String> fileIdList() {
+        if (fileIds == null || fileIds.isBlank()) return java.util.List.of();
+        return java.util.Arrays.stream(fileIds.split(",")).map(String::trim).filter(x -> !x.isEmpty()).toList();
+    }
 
     @Column(name = "created_by_user_id", nullable = false)
     private Long createdByUserId;

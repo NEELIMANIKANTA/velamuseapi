@@ -15,7 +15,8 @@ import java.time.LocalDateTime;
 @Builder
 public class VideoAsset {
 
-    public enum Kind { LESSON, PRACTICE }
+    /** LESSON / PRACTICE videos, FILE = a lesson document or picture, PHOTO = a practice photo. */
+    public enum Kind { LESSON, PRACTICE, FILE, PHOTO }
 
     @Id
     @Column(length = 36)
@@ -37,6 +38,10 @@ public class VideoAsset {
 
     @Column(name = "size_bytes", nullable = false)
     private Long sizeBytes;
+
+    /** Original file name, shown for lesson files ("Roller set handout.pdf"). */
+    @Column(name = "file_name", length = 200)
+    private String fileName;
 
     @Column(name = "duration_seconds")
     private Integer durationSeconds;

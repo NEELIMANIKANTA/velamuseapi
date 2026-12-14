@@ -106,6 +106,17 @@ public class User {
     @Column(name = "license_verified_by")
     private Long licenseVerifiedBy;
 
+    /**
+     * A stylist whose consultations must be approved before they are signed, like a student's
+     * (e.g. a newly licensed stylist). Set by the manager; null/false = signs directly.
+     */
+    @Column(name = "needs_approval")
+    private Boolean needsApproval;
+
+    public boolean isApprovalRequired() {
+        return Boolean.TRUE.equals(needsApproval);
+    }
+
     /** NONE, PENDING, VERIFIED or EXPIRED. */
     public String getLicenseStatus() {
         if (licenseNumber == null || licenseNumber.isBlank()) return "NONE";

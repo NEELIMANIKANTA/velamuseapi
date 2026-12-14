@@ -39,8 +39,22 @@ public class PracticeSubmission {
     @Column(nullable = false, length = 150)
     private String title;
 
-    @Column(name = "video_id", nullable = false, length = 36)
+    /** The practice video; null when the student sent photos instead. */
+    @Column(name = "video_id", length = 36)
     private String videoId;
+
+    /** Practice photos: academy_videos ids of kind PHOTO, comma separated. */
+    @Column(name = "photo_ids", length = 300)
+    private String photoIds;
+
+    /** What was practised, from the school's activity list (e.g. "Roller set"). */
+    @Column(name = "activity", length = 80)
+    private String activity;
+
+    public java.util.List<String> photoIdList() {
+        if (photoIds == null || photoIds.isBlank()) return java.util.List.of();
+        return java.util.Arrays.stream(photoIds.split(",")).map(String::trim).filter(x -> !x.isEmpty()).toList();
+    }
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 12)

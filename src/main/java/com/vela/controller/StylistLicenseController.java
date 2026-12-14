@@ -109,6 +109,25 @@ public class StylistLicenseController {
         return ResponseEntity.ok(ApiResponse.ok(UserResponse.fromEntity(saved), "License verification withdrawn"));
     }
 
+    /** Turn "consultations need approval" on or off for a stylist (e.g. a newly licensed one). */
+    @PutMapping("/{userId}/needs-approval")
+    @PreAuthorize("hasAuthority('ROLE_ADMIN') or hasAuthority('PERM_TEAM_MANAGE')")
+    @Transactional
+    public ResponseEntity<ApiResponse<UserResponse>> setNeedsApproval(@PathVariable("userId") Long userId,
+                                                                      @RequestBody java.util.Map<String, Object> body) {
+        UserPrincipal me = accessRules.current();
+        accessRules.requireNotSelf(userId, "change the approval setting of");
+        User user = accessRules.requireCanManage(userId);
+        if (!user.hasRole(Role.ROLE_STYLIST)) throw new IllegalArgumentException("Only stylists have this setting; students always need approval");
+        boolean on = Boolean.TRUE.equals(body.get("needsApproval"));
+        user.setNeedsApproval(on);
+        User saved = users.save(user);
+        log(saved, me, on ? "APPROVAL_REQUIRED" : "APPROVAL_NOT_REQUIRED",
+                on ? "Consultations need approval before signing" : "Consultations no longer need approval");
+        return ResponseEntity.ok(ApiResponse.ok(UserResponse.fromEntity(saved),
+                on ? saved.getFullName() + "'s consultations now need approval" : saved.getFullName() + " can sign on their own again"));
+    }
+
     private void log(User target, UserPrincipal actor, String action, String description) {
         try {
             audit.log(AuditOperationType.UPDATE, AuditCategory.USER_MANAGEMENT, action, description,

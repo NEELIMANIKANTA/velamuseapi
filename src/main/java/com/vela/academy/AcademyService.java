@@ -36,6 +36,89 @@ public class AcademyService {
     public static final long MAX_VIDEO_BYTES = 100L * 1024 * 1024;
     private static final Set<String> VIDEO_TYPES = Set.of(
             "video/mp4", "video/quicktime", "video/x-m4v", "video/3gpp", "video/webm");
+    public static final long MAX_FILE_BYTES = 25L * 1024 * 1024;
+    public static final long MAX_PHOTO_BYTES = 15L * 1024 * 1024;
+    static final int MAX_LESSON_FILES = 10;
+    static final int MAX_PRACTICE_PHOTOS = 6;
+    private static final Set<String> PHOTO_TYPES = Set.of("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif");
+    /** Lesson files: PDFs, pictures, slides, documents and spreadsheets. */
+    private static final Map<String, String> FILE_TYPES = Map.ofEntries(
+            Map.entry("application/pdf", "pdf"),
+            Map.entry("image/jpeg", "jpg"), Map.entry("image/png", "png"), Map.entry("image/webp", "webp"),
+            Map.entry("image/heic", "heic"), Map.entry("image/heif", "heif"),
+            Map.entry("application/vnd.ms-powerpoint", "ppt"),
+            Map.entry("application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"),
+            Map.entry("application/msword", "doc"),
+            Map.entry("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+            Map.entry("application/vnd.ms-excel", "xls"),
+            Map.entry("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
+            Map.entry("text/plain", "txt"));
+    private static final Map<String, String> EXT_TYPES = Map.ofEntries(
+            Map.entry("pdf", "application/pdf"), Map.entry("jpg", "image/jpeg"), Map.entry("jpeg", "image/jpeg"),
+            Map.entry("png", "image/png"), Map.entry("webp", "image/webp"), Map.entry("heic", "image/heic"),
+            Map.entry("ppt", "application/vnd.ms-powerpoint"),
+            Map.entry("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+            Map.entry("doc", "application/msword"),
+            Map.entry("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            Map.entry("xls", "application/vnd.ms-excel"),
+            Map.entry("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            Map.entry("txt", "text/plain"));
+
+    /** The file's type, from what the browser said or, when that is vague, from its name. */
+    private static String typeOf(MultipartFile file) {
+        String type = Optional.ofNullable(file.getContentType()).orElse("").toLowerCase(Locale.ROOT);
+        if (type.equals("image/jpg")) type = "image/jpeg";
+        if (type.isBlank() || type.equals("application/octet-stream")) {
+            String name = Optional.ofNullable(file.getOriginalFilename()).orElse("").toLowerCase(Locale.ROOT);
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0) type = EXT_TYPES.getOrDefault(name.substring(dot + 1), type);
+        }
+        return type;
+    }
+
+    private static String cleanFileName(String name, String fallback) {
+        if (name == null || name.isBlank()) return fallback;
+        String n = name.replace('\\', '/');
+        n = n.substring(n.lastIndexOf('/') + 1).replaceAll("[\\p{Cntrl}]", "").trim();
+        return n.isEmpty() ? fallback : n.length() > 200 ? n.substring(n.length() - 200) : n;
+    }
+
+    /** A lesson file (PDF, picture, slides, document) or a practice photo. */
+    @Transactional
+    public Map<String, Object> uploadFile(MultipartFile file, VideoAsset.Kind kind) throws IOException {
+        UserPrincipal p = access.current();
+        if (kind == VideoAsset.Kind.FILE && !AccessRules.can(p, com.vela.roles.Permission.LESSONS_MANAGE)) {
+            throw new AccessDeniedException("Your role doesn't allow adding lesson files");
+        }
+        if (kind == VideoAsset.Kind.PHOTO && !isStudent(p) && !isEducator(p)) {
+            throw new AccessDeniedException("Only students can upload practice photos");
+        }
+        if (file == null || file.isEmpty()) throw new IllegalArgumentException("No file was sent");
+        String type = typeOf(file);
+        String ext;
+        if (kind == VideoAsset.Kind.PHOTO) {
+            if (file.getSize() > MAX_PHOTO_BYTES) throw new IllegalArgumentException("Photo is larger than 15 MB");
+            if (!PHOTO_TYPES.contains(type)) throw new IllegalArgumentException("Please upload a JPG, PNG, WebP or HEIC photo");
+            ext = type.substring(type.indexOf('/') + 1).replace("jpeg", "jpg");
+        } else {
+            if (file.getSize() > MAX_FILE_BYTES) throw new IllegalArgumentException("File is larger than 25 MB");
+            ext = FILE_TYPES.get(type);
+            if (ext == null) throw new IllegalArgumentException("Please upload a PDF, picture, PowerPoint, Word, Excel or text file");
+        }
+        String id = UUID.randomUUID().toString();
+        String folder = kind == VideoAsset.Kind.FILE ? "lesson-files" : "practice-photos";
+        String salonPart = p.getSalonId() != null ? p.getSalonId().toString() : "platform";
+        String key = folder + "/" + salonPart + "/" + id + "." + ext;
+        try (InputStream in = file.getInputStream()) {
+            store.put(key, in, file.getSize(), type);
+        }
+        VideoAsset v = videos.save(VideoAsset.builder()
+                .id(id).kind(kind).salonId(p.getSalonId()).ownerUserId(p.getUserId())
+                .contentType(type).sizeBytes(file.getSize())
+                .fileName(cleanFileName(file.getOriginalFilename(), kind == VideoAsset.Kind.PHOTO ? "photo." + ext : "file." + ext))
+                .storageKey(key).build());
+        return videoJson(v);
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.context.annotation.Lazy
@@ -51,6 +134,8 @@ public class AcademyService {
     private final VideoLinkSigner linkSigner;
     private final com.vela.notify.Notifier notifier;
     private final com.vela.roles.PermissionResolver permissions;
+    private final ClassService classService;
+    private final PracticeActivityRepository activityRepo;
 
     // ------------------------------------------------------------------ who is who
 
@@ -141,6 +226,12 @@ public class AcademyService {
                     .anyMatch(l -> assignments.existsByLessonIdAndStudentUserId(l.getId(), p.getUserId()));
             if (assigned) return v;
         }
+        if (v.getKind() == VideoAsset.Kind.FILE && isStudent(p)) {
+            boolean assigned = lessons.findByFileIdsContaining(videoId).stream()
+                    .filter(l -> l.fileIdList().contains(videoId))
+                    .anyMatch(l -> assignments.existsByLessonIdAndStudentUserId(l.getId(), p.getUserId()));
+            if (assigned) return v;
+        }
         throw new AccessDeniedException("You can't watch this video");
     }
 
@@ -170,17 +261,37 @@ public class AcademyService {
 
     @Transactional
     public Map<String, Object> createLesson(String title, String description, String videoId) {
+        return createLesson(title, description, videoId, null);
+    }
+
+    /** A lesson is a video, files (PDFs, pictures, slides, documents), or both. */
+    @Transactional
+    public Map<String, Object> createLesson(String title, String description, String videoId, List<String> fileIds) {
         UserPrincipal p = lessonManager();
-        if (videoId == null || videoId.isBlank()) throw new IllegalArgumentException("Add a lesson video first");
+        boolean hasVideo = videoId != null && !videoId.isBlank();
+        List<String> files = fileIds == null ? List.of() : fileIds.stream().filter(x -> x != null && !x.isBlank()).distinct().toList();
+        if (!hasVideo && files.isEmpty()) throw new IllegalArgumentException("Add a lesson video or at least one file first");
         if (title == null || title.isBlank()) throw new IllegalArgumentException("Give the lesson a title");
-        VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Upload the video first"));
-        if (v.getKind() != VideoAsset.Kind.LESSON || !Objects.equals(v.getOwnerUserId(), p.getUserId())) {
-            throw new AccessDeniedException("Use a lesson video you uploaded");
+        if (files.size() > MAX_LESSON_FILES) throw new IllegalArgumentException("A lesson can have at most " + MAX_LESSON_FILES + " files");
+        if (hasVideo) {
+            VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Upload the video first"));
+            if (v.getKind() != VideoAsset.Kind.LESSON || !Objects.equals(v.getOwnerUserId(), p.getUserId())) {
+                throw new AccessDeniedException("Use a lesson video you uploaded");
+            }
         }
+        for (String f : files) {
+            VideoAsset a = videos.findById(f).orElseThrow(() -> new IllegalArgumentException("Upload the file first"));
+            if (a.getKind() != VideoAsset.Kind.FILE || !Objects.equals(a.getOwnerUserId(), p.getUserId())) {
+                throw new AccessDeniedException("Use lesson files you uploaded");
+            }
+        }
+        String desc = description != null ? description.trim() : null;
+        if (desc != null && desc.length() > 1000) desc = desc.substring(0, 1000);
         Lesson l = lessons.save(Lesson.builder()
-                .salonId(p.getSalonId()).title(title.trim())
-                .description(description != null ? description.trim() : null)
-                .videoId(videoId).createdByUserId(p.getUserId()).createdByName(p.getFullName()).build());
+                .salonId(p.getSalonId()).title(title.trim().length() > 150 ? title.trim().substring(0, 150) : title.trim())
+                .description(desc)
+                .videoId(hasVideo ? videoId : null).fileIds(files.isEmpty() ? null : String.join(",", files))
+                .createdByUserId(p.getUserId()).createdByName(p.getFullName()).build());
         return lessonJson(l);
     }
 
@@ -202,10 +313,14 @@ public class AcademyService {
         if (!mayDelete) throw new AccessDeniedException("Only the person who uploaded it or the manager can delete a lesson");
         assignments.deleteAll(assignments.findByLessonId(lessonId));
         lessons.delete(l);
-        videos.findById(l.getVideoId()).ifPresent(v -> {
-            store.delete(v.getStorageKey());
-            videos.delete(v);
-        });
+        List<String> media = new ArrayList<>(l.fileIdList());
+        if (l.getVideoId() != null) media.add(l.getVideoId());
+        for (String id : media) {
+            videos.findById(id).ifPresent(v -> {
+                store.delete(v.getStorageKey());
+                videos.delete(v);
+            });
+        }
     }
 
     /** Students of the educator's salon, for the assign picker. */
@@ -227,6 +342,18 @@ public class AcademyService {
 
     @Transactional
     public Map<String, Object> assign(Long lessonId, List<Long> studentIds, LocalDate dueDate, boolean requirePractice) {
+        return assign(lessonId, studentIds, null, dueDate, requirePractice);
+    }
+
+    /** Assign to students and/or whole classes (each student once). */
+    @Transactional
+    public Map<String, Object> assign(Long lessonId, List<Long> studentIds, List<Long> classIds, LocalDate dueDate, boolean requirePractice) {
+        if (classIds != null && !classIds.isEmpty()) {
+            Set<Long> all = new LinkedHashSet<>(studentIds == null ? List.of() : studentIds);
+            all.addAll(classService.studentsOf(classIds, access.current()));
+            if (all.isEmpty()) throw new IllegalArgumentException("That class has no students yet");
+            studentIds = new ArrayList<>(all);
+        }
         UserPrincipal p = lessonManager();
         Lesson l = lessons.findById(lessonId).orElseThrow(() -> new IllegalArgumentException("Lesson not found"));
         if (l.getSalonId() != null && !sameSalon(p, l.getSalonId())) {
@@ -286,14 +413,34 @@ public class AcademyService {
 
     @Transactional
     public Map<String, Object> submitPractice(Long assignmentId, String title, String videoId) {
+        return submitPractice(assignmentId, title, videoId, null, null);
+    }
+
+    /** Practice is a video, or 1-6 photos, with what was practised (from the school's activity list). */
+    @Transactional
+    public Map<String, Object> submitPractice(Long assignmentId, String title, String videoId, List<String> photoIds, String activity) {
         UserPrincipal p = access.current();
         if (!isStudent(p)) throw new AccessDeniedException("Only students submit practice");
         billing.requireFeature(p, "ACADEMY");
-        VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Upload the video first"));
-        if (v.getKind() != VideoAsset.Kind.PRACTICE || !Objects.equals(v.getOwnerUserId(), p.getUserId())) {
-            throw new AccessDeniedException("Use a practice video you uploaded");
+        boolean hasVideo = videoId != null && !videoId.isBlank();
+        List<String> photos = photoIds == null ? List.of() : photoIds.stream().filter(x -> x != null && !x.isBlank()).distinct().toList();
+        if (!hasVideo && photos.isEmpty()) throw new IllegalArgumentException("Add a practice video or photos first");
+        if (photos.size() > MAX_PRACTICE_PHOTOS) throw new IllegalArgumentException("Send at most " + MAX_PRACTICE_PHOTOS + " photos");
+        if (hasVideo) {
+            VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Upload the video first"));
+            if (v.getKind() != VideoAsset.Kind.PRACTICE || !Objects.equals(v.getOwnerUserId(), p.getUserId())) {
+                throw new AccessDeniedException("Use a practice video you uploaded");
+            }
+            if (practice.existsByVideoId(videoId)) throw new IllegalArgumentException("This video was already submitted");
         }
-        if (practice.existsByVideoId(videoId)) throw new IllegalArgumentException("This video was already submitted");
+        for (String ph : photos) {
+            VideoAsset a = videos.findById(ph).orElseThrow(() -> new IllegalArgumentException("Upload the photo first"));
+            if (a.getKind() != VideoAsset.Kind.PHOTO || !Objects.equals(a.getOwnerUserId(), p.getUserId())) {
+                throw new AccessDeniedException("Use practice photos you uploaded");
+            }
+        }
+        String act = activity == null || activity.isBlank() ? null : activity.trim();
+        if (act != null && act.length() > 80) act = act.substring(0, 80);
         String name = title;
         if (assignmentId != null) {
             LessonAssignment a = assignments.findById(assignmentId)
@@ -303,10 +450,12 @@ public class AcademyService {
                 name = lessons.findById(a.getLessonId()).map(Lesson::getTitle).orElse("Practice");
             }
         }
+        if ((name == null || name.isBlank()) && act != null) name = act;
         if (name == null || name.isBlank()) throw new IllegalArgumentException("Give the practice a title");
         PracticeSubmission saved = practice.save(PracticeSubmission.builder()
                 .assignmentId(assignmentId).studentUserId(p.getUserId()).studentName(p.getFullName())
-                .salonId(p.getSalonId()).title(name.trim()).videoId(videoId).build());
+                .salonId(p.getSalonId()).title(name.trim().length() > 150 ? name.trim().substring(0, 150) : name.trim())
+                .videoId(hasVideo ? videoId : null).photoIds(photos.isEmpty() ? null : String.join(",", photos)).activity(act).build());
         tellGraders(saved, assignmentId);
         return practiceJson(saved);
     }
@@ -413,6 +562,10 @@ public class AcademyService {
         m.put("sizeBytes", v.getSizeBytes());
         m.put("durationSeconds", v.getDurationSeconds());
         m.put("streamPath", "/academy/videos/" + v.getId() + "/stream");
+        if (v.getKind() == VideoAsset.Kind.FILE || v.getKind() == VideoAsset.Kind.PHOTO) {
+            m.put("fileName", v.getFileName());
+            m.put("contentType", v.getContentType());
+        }
         return m;
     }
 
@@ -425,7 +578,10 @@ public class AcademyService {
         m.put("createdByName", l.getCreatedByName());
         m.put("createdAt", l.getCreatedAt());
         m.put("assignedCount", assignments.countByLessonId(l.getId()));
-        videos.findById(l.getVideoId()).ifPresent(v -> m.put("video", videoJson(v)));
+        if (l.getVideoId() != null) videos.findById(l.getVideoId()).ifPresent(v -> m.put("video", videoJson(v)));
+        List<Map<String, Object>> files = new ArrayList<>();
+        for (String id : l.fileIdList()) videos.findById(id).ifPresent(v -> files.add(videoJson(v)));
+        m.put("files", files);
         return m;
     }
 
@@ -455,7 +611,53 @@ public class AcademyService {
         m.put("gradedByName", s.getGradedByName());
         m.put("gradedAt", s.getGradedAt());
         m.put("submittedAt", s.getCreatedAt());
-        videos.findById(s.getVideoId()).ifPresent(v -> m.put("video", videoJson(v)));
+        if (s.getVideoId() != null) videos.findById(s.getVideoId()).ifPresent(v -> m.put("video", videoJson(v)));
+        List<Map<String, Object>> photos = new ArrayList<>();
+        for (String id : s.photoIdList()) videos.findById(id).ifPresent(v -> photos.add(videoJson(v)));
+        m.put("photos", photos);
+        m.put("activity", s.getActivity());
         return m;
+    }
+
+    // ------------------------------------------------------------------ practice activity list
+
+    /** Suggested list every school starts with; each school can change it. */
+    public static final List<String> DEFAULT_ACTIVITIES = List.of(
+            "Roller set", "Perm wrap", "Blow-dry", "Upstyle", "Women's haircut", "Men's haircut",
+            "Finger waves", "Wet set", "Colour application", "Highlights / foils", "Mock consultation", "State board prep");
+
+    /** The school's practice activity list (the suggested one until the school changes it). */
+    @Transactional(readOnly = true)
+    public Map<String, Object> activities(Long salonId) {
+        UserPrincipal p = access.current();
+        Long salon = AccessRules.isAdmin(p) && salonId != null ? salonId : p.getSalonId();
+        List<PracticeActivity> rows = salon == null ? List.of() : activityRepo.findBySalonIdOrderBySortOrderAscIdAsc(salon);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("salonId", salon);
+        m.put("custom", !rows.isEmpty());
+        m.put("activities", rows.isEmpty() ? DEFAULT_ACTIVITIES : rows.stream().map(PracticeActivity::getName).toList());
+        m.put("canEdit", salon != null && AccessRules.can(p, com.vela.roles.Permission.LESSONS_MANAGE));
+        return m;
+    }
+
+    /** Replaces the school's list; an empty list goes back to the suggested one. */
+    @Transactional
+    public Map<String, Object> saveActivities(List<String> names) {
+        UserPrincipal p = lessonManager();
+        Long salon = p.getSalonId();
+        if (salon == null) throw new IllegalArgumentException("The activity list belongs to a salon");
+        List<String> clean = new ArrayList<>();
+        for (String n : names == null ? List.<String>of() : names) {
+            String x = n == null ? "" : n.trim().replaceAll("\\s+", " ");
+            if (x.isEmpty()) continue;
+            if (x.length() > 80) throw new IllegalArgumentException("Keep each activity under 80 characters");
+            if (clean.stream().noneMatch(c -> c.equalsIgnoreCase(x))) clean.add(x);
+        }
+        if (clean.size() > 60) throw new IllegalArgumentException("Keep the list to 60 activities or fewer");
+        activityRepo.deleteBySalonId(salon);
+        for (int i = 0; i < clean.size(); i++) {
+            activityRepo.save(PracticeActivity.builder().salonId(salon).name(clean.get(i)).sortOrder(i).build());
+        }
+        return activities(null);
     }
 }

@@ -30,6 +30,7 @@ public class AcademyController {
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d*)-(\\d*)");
 
     private final AcademyService academy;
+    private final ClassService classService;
 
     // ---- videos
 
@@ -109,21 +110,30 @@ public class AcademyController {
                 .header(HttpHeaders.ACCEPT_RANGES, "bytes")
                 .header(HttpHeaders.CACHE_CONTROL, "private, max-age=3600");
         if (partial) b.header(HttpHeaders.CONTENT_RANGE, "bytes " + from + "-" + to + "/" + size);
+        b.header("X-Content-Type-Options", "nosniff");
+        if (v.getFileName() != null) {
+            // PDFs and pictures open in the browser; slides and documents download with their own name.
+            String ct = v.getContentType();
+            boolean inline = ct.startsWith("image/") || ct.equals("application/pdf");
+            b.header(HttpHeaders.CONTENT_DISPOSITION, org.springframework.http.ContentDisposition
+                    .builder(inline ? "inline" : "attachment").filename(v.getFileName(), java.nio.charset.StandardCharsets.UTF_8).build().toString());
+        }
         return b.body(body);
     }
 
     // ---- lessons (educators)
 
-    public record LessonRequest(String title, String description, String videoId) {}
+    public record LessonRequest(String title, String description, String videoId, List<String> fileIds) {}
 
     public record AssignRequest(List<Long> studentIds,
+                                List<Long> classIds,
                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dueDate,
                                 Boolean requirePractice) {}
 
     @PostMapping("/lessons")
     public ResponseEntity<ApiResponse<Map<String, Object>>> createLesson(@RequestBody LessonRequest r) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok(academy.createLesson(r.title(), r.description(), r.videoId()), "Lesson created"));
+                .body(ApiResponse.ok(academy.createLesson(r.title(), r.description(), r.videoId(), r.fileIds()), "Lesson created"));
     }
 
     @GetMapping("/lessons")
@@ -145,14 +155,57 @@ public class AcademyController {
     @PostMapping("/lessons/{id}/assign")
     public ResponseEntity<ApiResponse<Map<String, Object>>> assign(@PathVariable("id") Long id, @RequestBody AssignRequest r) {
         return ResponseEntity.ok(ApiResponse.ok(
-                academy.assign(id, r.studentIds(), r.dueDate(), Boolean.TRUE.equals(r.requirePractice())), "Lesson assigned"));
+                academy.assign(id, r.studentIds(), r.classIds(), r.dueDate(), Boolean.TRUE.equals(r.requirePractice())), "Lesson assigned"));
+    }
+
+    // ---- classes (groups of students)
+
+    @GetMapping("/classes")
+    public ResponseEntity<ApiResponse<List<Map<String, Object>>>> classes(@RequestParam(name = "salonId", required = false) Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(classService.list(salonId), "Classes"));
+    }
+
+    @PostMapping("/classes")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> createClass(@RequestBody ClassService.ClassInput in) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(classService.create(in), "Class created"));
+    }
+
+    @PutMapping("/classes/{id}")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> updateClass(@PathVariable("id") Long id, @RequestBody ClassService.ClassInput in) {
+        return ResponseEntity.ok(ApiResponse.ok(classService.update(id, in), "Class saved"));
+    }
+
+    @DeleteMapping("/classes/{id}")
+    public ResponseEntity<ApiResponse<String>> deleteClass(@PathVariable("id") Long id) {
+        classService.delete(id);
+        return ResponseEntity.ok(ApiResponse.ok("deleted", "Class deleted"));
     }
 
     // ---- students
 
     public record ProgressRequest(Integer watchedSeconds, Boolean completed) {}
 
-    public record PracticeRequest(Long assignmentId, String title, String videoId) {}
+    public record PracticeRequest(Long assignmentId, String title, String videoId, List<String> photoIds, String activity) {}
+
+    public record ActivitiesRequest(List<String> activities) {}
+
+    @GetMapping("/activities")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> activities(@RequestParam(name = "salonId", required = false) Long salonId) {
+        return ResponseEntity.ok(ApiResponse.ok(academy.activities(salonId), "Practice activities"));
+    }
+
+    @PutMapping("/activities")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> saveActivities(@RequestBody ActivitiesRequest r) {
+        return ResponseEntity.ok(ApiResponse.ok(academy.saveActivities(r.activities()), "Practice activities saved"));
+    }
+
+    /** A lesson file (kind FILE: PDF, picture, slides, document) or a practice photo (kind PHOTO). */
+    @PostMapping(value = "/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<Map<String, Object>>> uploadFile(@RequestPart("file") MultipartFile file,
+                                                                       @RequestParam("kind") String kind) throws IOException {
+        VideoAsset.Kind k = "PHOTO".equalsIgnoreCase(kind) ? VideoAsset.Kind.PHOTO : VideoAsset.Kind.FILE;
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(academy.uploadFile(file, k), "File uploaded"));
+    }
 
     @GetMapping("/my/assignments")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> myAssignments() {
@@ -167,7 +220,7 @@ public class AcademyController {
     @PostMapping("/my/practice")
     public ResponseEntity<ApiResponse<Map<String, Object>>> submitPractice(@RequestBody PracticeRequest r) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ApiResponse.ok(academy.submitPractice(r.assignmentId(), r.title(), r.videoId()), "Practice sent"));
+                .body(ApiResponse.ok(academy.submitPractice(r.assignmentId(), r.title(), r.videoId(), r.photoIds(), r.activity()), "Practice sent"));
     }
 
     @GetMapping("/my/practice")

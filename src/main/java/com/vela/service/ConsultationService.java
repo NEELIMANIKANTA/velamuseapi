@@ -44,6 +44,9 @@ public interface ConsultationService {
     /** Students run the AI on their own saved draft, until they send it for approval. */
     boolean studentMayRunAi(String consultationId, Long studentUserId);
 
+    /** Students, and stylists whose manager turned on "needs approval": consultations are approved before signing. */
+    boolean isSupervised(UserPrincipal p);
+
     boolean isApprovedForStudent(String consultationId);
 
     List<Map<String, Object>> listConsultations(Long salonId, String clientEmail, UserPrincipal principal);

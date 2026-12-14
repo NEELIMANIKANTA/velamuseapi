@@ -31,6 +31,8 @@ public class UserResponse {
     private java.time.LocalDate licenseExpiry;
     private String licenseStatus;
     private LocalDateTime licenseVerifiedAt;
+    /** Stylist's consultations need approval before signing. */
+    private Boolean needsApproval;
     private boolean active;
     private LocalDateTime createdAt;
 
@@ -54,6 +56,7 @@ public class UserResponse {
                 .licenseExpiry(user.getLicenseExpiry())
                 .licenseStatus(user.getLicenseStatus())
                 .licenseVerifiedAt(user.getLicenseVerifiedAt())
+                .needsApproval(user.isApprovalRequired())
                 .active(user.isActive())
                 .createdAt(user.getCreatedAt())
                 .build();

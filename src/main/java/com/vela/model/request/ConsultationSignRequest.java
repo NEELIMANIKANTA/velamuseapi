@@ -37,6 +37,12 @@ public class ConsultationSignRequest {
     /** Client agreed to sign electronically (ESIGN Act consent). */
     private boolean esignConsent;
 
+    /**
+     * The student (or a stylist whose work needs approval) confirms they went through the approved
+     * plan with the client. Required for them; ignored for everyone else.
+     */
+    private boolean performerConfirmed;
+
     /** Client allowed photos to be sent to the AI provider. */
     private boolean photoConsent;
 

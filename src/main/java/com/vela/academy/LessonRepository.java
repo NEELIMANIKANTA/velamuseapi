@@ -12,4 +12,6 @@ public interface LessonRepository extends JpaRepository<Lesson, Long> {
     List<Lesson> findAllByOrderByCreatedAtDesc();
 
     List<Lesson> findByVideoId(String videoId);
+
+    List<Lesson> findByFileIdsContaining(String fileId);
 }

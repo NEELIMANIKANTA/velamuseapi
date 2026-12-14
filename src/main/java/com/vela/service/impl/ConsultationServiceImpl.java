@@ -142,7 +142,7 @@ public class ConsultationServiceImpl implements ConsultationService {
         if (existing.isEmpty() && AccessRules.isStudentOnly(p)) {
             requireUnderStudentDailyLimit(p, salonId);
         }
-        if (existing.isPresent() && AccessRules.isStudentOnly(p)) {
+        if (existing.isPresent() && isSupervised(p)) {
             String st = existing.get().getSupervisionStatus();
             if ("REQUESTED".equals(st) || "APPROVED".equals(st)) {
                 Map<String, Object> stored = readJson(existing.get().getPayload());
@@ -212,6 +212,10 @@ public class ConsultationServiceImpl implements ConsultationService {
             m.put("signedByName", r.getSignedByName());
             m.put("clientSignerName", r.getClientSignerName());
             m.put("contentHash", r.getContentHash());
+            if (r.getPerformerName() != null) {
+                m.put("performerName", r.getPerformerName());
+                m.put("performerConfirmedAt", r.getPerformerConfirmedAt());
+            }
         }
         return m;
     }
@@ -226,7 +230,7 @@ public class ConsultationServiceImpl implements ConsultationService {
             // the catalog service the visit was booked as (used to book the next visit; added after signing on older records)
             "serviceId",
             // server-provided, never part of the agreement
-            "locked", "signedAt", "signedByName", "clientSignerName", "contentHash");
+            "locked", "signedAt", "signedByName", "clientSignerName", "contentHash", "performerName", "performerConfirmedAt");
 
     private static final int MAX_SIGNATURE_BYTES = 512 * 1024;
 
@@ -264,6 +268,14 @@ public class ConsultationServiceImpl implements ConsultationService {
         if (hasRole(p, Role.ROLE_MANAGER)) {
             professionalId = p.getUserId();
             professionalName = p.getFullName();
+        } else if (isSupervised(p) && hasRole(p, Role.ROLE_STYLIST)) {
+            // A stylist whose consultations need approval signs only after someone approved it.
+            ConsultationRecord draft = consultations.findById(id).orElse(null);
+            if (draft == null || !"APPROVED".equals(draft.getSupervisionStatus())) {
+                throw new AccessDeniedException("Your consultations need approval first. Send this one for approval.");
+            }
+            professionalId = draft.getSupervisorUserId();
+            professionalName = draft.getSupervisorName();
         } else if (hasRole(p, Role.ROLE_STYLIST)) {
             if (!StylistLicenseController.isLicensedProfessional(users.findById(p.getUserId()).orElse(null))) {
                 throw StylistLicenseController.notLicensed();
@@ -283,6 +295,10 @@ public class ConsultationServiceImpl implements ConsultationService {
         }
         if (!req.isPlanConsent() || !req.isEsignConsent()) {
             throw new IllegalArgumentException("The client must agree to the service plan and to signing electronically");
+        }
+        boolean supervisedSigner = isSupervised(p);
+        if (supervisedSigner && !req.isPerformerConfirmed()) {
+            throw new IllegalArgumentException("Confirm that you went through the approved plan with the client");
         }
         Map<String, Object> caseJson = req.getConsultation();
         if (!id.equals(str(caseJson.get("id")))) {
@@ -310,6 +326,10 @@ public class ConsultationServiceImpl implements ConsultationService {
         record.setSignedByUserId(professionalId);
         record.setSignedByName(professionalName);
         record.setClientSignerName(clientName);
+        if (supervisedSigner) {
+            record.setPerformerName(p.getFullName());
+            record.setPerformerConfirmedAt(signedAt);
+        }
         record.setClientSignature(req.getClientSignature().trim());
         record.setStylistSignature(req.getStylistSignature().trim());
         record.setConsentVersion(req.getConsentVersion().trim());
@@ -345,6 +365,13 @@ public class ConsultationServiceImpl implements ConsultationService {
         m.put("signedAt", r.getSignedAt());
         m.put("signedByName", r.getSignedByName());
         m.put("clientSignerName", r.getClientSignerName());
+        if (r.getPerformerName() != null) {
+            // three-way record: who did it, who approved it, and the client
+            m.put("performerName", r.getPerformerName());
+            m.put("performerConfirmedAt", r.getPerformerConfirmedAt());
+            m.put("approvedByName", r.getSupervisorName());
+            m.put("approvedAt", r.getSupervisionDecidedAt());
+        }
         m.put("consentVersion", r.getConsentVersion());
         m.put("photoConsent", Boolean.TRUE.equals(r.getPhotoConsent()));
         m.put("contentHash", r.getContentHash());
@@ -400,6 +427,18 @@ public class ConsultationServiceImpl implements ConsultationService {
 
     // ------------------------------------------------------------------ student supervision
 
+    /**
+     * Must this person's consultations be approved before signing? Students always; a stylist when the
+     * manager turned "needs approval" on for them. Managers and admins never.
+     */
+    @Override
+    public boolean isSupervised(UserPrincipal p) {
+        if (p == null) return false;
+        if (AccessRules.isStudentOnly(p)) return true;
+        if (isAdmin(p) || hasRole(p, Role.ROLE_MANAGER) || !hasRole(p, Role.ROLE_STYLIST)) return false;
+        return users.findById(p.getUserId()).map(com.vela.entity.User::isApprovalRequired).orElse(false);
+    }
+
     private com.vela.roles.PermissionResolver permissionResolver;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -412,7 +451,7 @@ public class ConsultationServiceImpl implements ConsultationService {
         if (notifier == null || permissionResolver == null || p.getSalonId() == null) return;
         for (com.vela.entity.User u : permissionResolver.staffWith(p.getSalonId(), com.vela.roles.Permission.CONSULT_APPROVE)) {
             if (u.getUserId().equals(p.getUserId())) continue;
-            if (!u.hasRole(Role.ROLE_MANAGER) && !StylistLicenseController.isLicensedProfessional(u)) continue;
+            if (!u.hasRole(Role.ROLE_MANAGER) && (!StylistLicenseController.isLicensedProfessional(u) || u.isApprovalRequired())) continue;
             notifier.inbox(u.getUserId(), "CONSULTATION", "Consultation waiting for approval",
                     p.getFullName() + " sent a consultation for your approval.", "supervision");
         }
@@ -532,6 +571,9 @@ public class ConsultationServiceImpl implements ConsultationService {
             throw new AccessDeniedException("Your role doesn't allow approving student consultations");
         }
         if (hasRole(p, Role.ROLE_MANAGER)) return;
+        if (isSupervised(p)) {
+            throw new AccessDeniedException("Your own consultations need approval, so you can't approve others' yet");
+        }
         if (hasRole(p, Role.ROLE_STYLIST)
                 && StylistLicenseController.isLicensedProfessional(users.findById(p.getUserId()).orElse(null))) return;
         if (hasRole(p, Role.ROLE_STYLIST)) throw StylistLicenseController.notLicensed();

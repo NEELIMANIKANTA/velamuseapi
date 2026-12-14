@@ -97,6 +97,13 @@ public class ConsultationRecord {
     @Column(name = "client_signer_name", length = 150)
     private String clientSignerName;
 
+    /** The student (or supervised stylist) who did the consultation and confirmed the approved plan. */
+    @Column(name = "performer_name", length = 150)
+    private String performerName;
+
+    @Column(name = "performer_confirmed_at")
+    private LocalDateTime performerConfirmedAt;
+
     /** PNG, base64 */
     @Lob
     @Column(name = "client_signature", columnDefinition = "LONGTEXT")
