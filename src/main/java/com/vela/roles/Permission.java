@@ -52,6 +52,8 @@ public enum Permission {
     CONTENT_MANAGE("Salon", "Edit home page and packages", "Edit the banners, packages and styles that clients see.",
             Set.of(Role.ROLE_MANAGER), Set.of(Role.ROLE_MANAGER)),
     MEMBERSHIPS_MANAGE("Salon", "Edit memberships", "Create and change the salon's client memberships.",
+            Set.of(Role.ROLE_MANAGER), Set.of(Role.ROLE_MANAGER)),
+    MARKETING_MANAGE("Salon", "Run marketing", "Send offers and news to clients by app, email, text or WhatsApp, set up automatic messages and the business's own sending keys.",
             Set.of(Role.ROLE_MANAGER), Set.of(Role.ROLE_MANAGER));
 
     /** Spring authority given to people who hold the permission, for @PreAuthorize. */

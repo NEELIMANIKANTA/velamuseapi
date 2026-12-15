@@ -56,13 +56,15 @@ public class FeatureService {
         m.put("reviews", on(f.getReviews()) && on(s.getReviews()));
         m.put("practiceMode", on(f.getPracticeMode()) && on(s.getPracticeMode()));
         m.put("portfolios", on(f.getPortfolios()) && on(s.getPortfolios()));
+        m.put("marketing", on(f.getMarketing()) && on(s.getMarketing()));
         if (salonId != null) m.put("salonId", salonId);
         m.put("updatedAt", f.getUpdatedAt());
         m.put("updatedBy", f.getUpdatedBy());
         return m;
     }
 
-    public record Update(Boolean studioDiscovery, Boolean booking, Boolean reviews, Boolean practiceMode, Boolean portfolios) {
+    public record Update(Boolean studioDiscovery, Boolean booking, Boolean reviews, Boolean practiceMode, Boolean portfolios,
+                         Boolean marketing) {
     }
 
     @Transactional
@@ -73,6 +75,7 @@ public class FeatureService {
         if (u.reviews() != null) f.setReviews(u.reviews());
         if (u.practiceMode() != null) f.setPracticeMode(u.practiceMode());
         if (u.portfolios() != null) f.setPortfolios(u.portfolios());
+        if (u.marketing() != null) f.setMarketing(u.marketing());
         f.setUpdatedBy(access.current().getEmail());
         repo.save(f);
         return view();
@@ -105,12 +108,14 @@ public class FeatureService {
         own.put("reviews", on(s.getReviews()));
         own.put("practiceMode", on(s.getPracticeMode()));
         own.put("portfolios", on(s.getPortfolios()));
+        own.put("marketing", on(s.getMarketing()));
         Map<String, Object> platform = new LinkedHashMap<>();
         platform.put("booking", on(f.getBooking()));
         platform.put("studioDiscovery", on(f.getStudioDiscovery()));
         platform.put("reviews", on(f.getReviews()));
         platform.put("practiceMode", on(f.getPracticeMode()));
         platform.put("portfolios", on(f.getPortfolios()));
+        platform.put("marketing", on(f.getMarketing()));
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("salonId", salonId);
         m.put("salonName", salon.getName());
@@ -133,6 +138,7 @@ public class FeatureService {
         if (u.reviews() != null) s.setReviews(u.reviews());
         if (u.practiceMode() != null) s.setPracticeMode(u.practiceMode());
         if (u.portfolios() != null) s.setPortfolios(u.portfolios());
+        if (u.marketing() != null) s.setMarketing(u.marketing());
         s.setUpdatedBy(access.current().getEmail());
         salonRepo.save(s);
         return salonView(salonId);
@@ -179,5 +185,10 @@ public class FeatureService {
     @Transactional(readOnly = true)
     public boolean portfoliosOn(Long salonId) {
         return on(row().getPortfolios()) && (salonId == null || on(salonRow(salonId).getPortfolios()));
+    }
+
+    @Transactional(readOnly = true)
+    public boolean marketingOn(Long salonId) {
+        return on(row().getMarketing()) && (salonId == null || on(salonRow(salonId).getMarketing()));
     }
 }

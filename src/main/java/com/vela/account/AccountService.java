@@ -68,7 +68,8 @@ public class AccountService {
 
     // ------------------------------------------------------------------ text messages
 
-    public record MessagingInput(String phone, Boolean reminders, Boolean offers, String countryCode, Boolean tips) {}
+    public record MessagingInput(String phone, Boolean reminders, Boolean offers, String countryCode, Boolean tips,
+                                 Boolean emailOffers, Boolean whatsappOffers, String birthday) {}
 
     @Transactional(readOnly = true)
     public Map<String, Object> messaging(Long userId) {
@@ -107,6 +108,20 @@ public class AccountService {
             u.setSmsReminders(false);
             u.setSmsOffers(false);
         }
+        if (u.getWhatsappConsentPhone() != null && !u.getWhatsappConsentPhone().equals(number)) {
+            u.setWhatsappOffers(false);
+            u.setWhatsappConsentPhone(null);
+        }
+        if (in.emailOffers() != null) u.setEmailOffers(in.emailOffers());
+        if (in.whatsappOffers() != null) {
+            if (in.whatsappOffers() && number == null) throw new IllegalArgumentException("Add your mobile number first");
+            if (in.whatsappOffers() && !u.wantsWhatsappOffers()) {
+                u.setWhatsappConsentAt(LocalDateTime.now());
+                u.setWhatsappConsentPhone(number);
+            }
+            u.setWhatsappOffers(in.whatsappOffers());
+        }
+        if (in.birthday() != null) u.setBirthdayMd(birthdayMd(in.birthday()));
         boolean turningOn = Boolean.TRUE.equals(in.reminders()) && !u.wantsSmsReminders()
                 || Boolean.TRUE.equals(in.offers()) && !u.wantsSmsOffers();
         if ((Boolean.TRUE.equals(in.reminders()) || Boolean.TRUE.equals(in.offers())) && number == null) {
@@ -133,7 +148,24 @@ public class AccountService {
         m.put("tips", u.wantsWeeklyTips());
         m.put("consentAt", u.getSmsConsentAt());
         m.put("textingAvailable", true);
+        m.put("emailOffers", u.wantsEmailOffers());
+        m.put("whatsappOffers", u.wantsWhatsappOffers());
+        m.put("whatsappConsentAt", u.getWhatsappConsentAt());
+        m.put("birthday", u.getBirthdayMd());
         return m;
+    }
+
+    /** "MM-DD" from "MM-DD", "YYYY-MM-DD" or blank (clears it). */
+    static String birthdayMd(String raw) {
+        String t = raw.trim();
+        if (t.isEmpty()) return null;
+        if (t.matches("\\d{4}-\\d{2}-\\d{2}")) t = t.substring(5);
+        if (!t.matches("\\d{2}-\\d{2}")) throw new IllegalArgumentException("Enter the birthday as month and day");
+        int mo = Integer.parseInt(t.substring(0, 2)), d = Integer.parseInt(t.substring(3));
+        if (mo < 1 || mo > 12 || d < 1 || d > java.time.Month.of(mo).maxLength()) {
+            throw new IllegalArgumentException("Enter a real birthday");
+        }
+        return t;
     }
 
     // ------------------------------------------------------------------ copy of my data
@@ -375,6 +407,11 @@ public class AccountService {
         u.setSmsOffers(false);
         u.setSmsConsentAt(null);
         u.setSmsConsentPhone(null);
+        u.setEmailOffers(false);
+        u.setWhatsappOffers(false);
+        u.setWhatsappConsentAt(null);
+        u.setWhatsappConsentPhone(null);
+        u.setBirthdayMd(null);
         u.setActive(false);
         u.setVerified(false);
         u.setDeletedAt(LocalDateTime.now());

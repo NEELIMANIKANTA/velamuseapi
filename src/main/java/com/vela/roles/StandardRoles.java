@@ -69,7 +69,7 @@ public class StandardRoles {
 
     /** Permissions added after the first school roles were made; existing standard roles get them once. */
     static final Set<Permission> ADDED_LATER = EnumSet.of(Permission.FLOOR_HELP, Permission.ATTENDANCE_CONFIRM,
-            Permission.MESSAGES_SEND);
+            Permission.MESSAGES_SEND, Permission.MARKETING_MANAGE);
 
     private static String names(Set<Permission> s) {
         return s.stream().map(Enum::name).sorted().collect(Collectors.joining(","));

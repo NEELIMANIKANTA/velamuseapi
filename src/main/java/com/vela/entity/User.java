@@ -149,6 +149,25 @@ public class User {
     @Column(name = "sms_consent_phone", length = 20)
     private String smsConsentPhone;
 
+    // ---- Marketing from businesses (email, WhatsApp). Texts use sms_offers above. ----
+    /** Offers and news by email from businesses the person visited. Null means yes (they can unsubscribe any time). */
+    @Column(name = "email_offers")
+    private Boolean emailOffers;
+
+    /** Offers by WhatsApp: needs its own recorded opt-in, like texts. */
+    @Column(name = "whatsapp_offers")
+    private Boolean whatsappOffers;
+
+    @Column(name = "whatsapp_consent_at")
+    private LocalDateTime whatsappConsentAt;
+
+    @Column(name = "whatsapp_consent_phone", length = 20)
+    private String whatsappConsentPhone;
+
+    /** Birthday as month and day ("MM-DD"), optional, for birthday wishes and offers. */
+    @Column(name = "birthday_md", length = 5)
+    private String birthdayMd;
+
     /** Sign in with Apple refresh token, kept only so it can be revoked when the account is deleted. */
     @Column(name = "apple_refresh_token", length = 512)
     private String appleRefreshToken;
@@ -167,6 +186,14 @@ public class User {
 
     public boolean wantsSmsOffers() {
         return Boolean.TRUE.equals(smsOffers);
+    }
+
+    public boolean wantsEmailOffers() {
+        return !Boolean.FALSE.equals(emailOffers);
+    }
+
+    public boolean wantsWhatsappOffers() {
+        return Boolean.TRUE.equals(whatsappOffers);
     }
 
     public boolean wantsWeeklyTips() {

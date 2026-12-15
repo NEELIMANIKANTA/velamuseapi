@@ -507,6 +507,46 @@ public class EmailService {
     }
 
     void deliver(SmtpFields s, String to, Rendered r) throws Exception {
+        deliver(s, to, r, null, null);
+    }
+
+    /**
+     * Sends one marketing email now (on the caller's thread) through the studio's own account or the default.
+     * Returns null when it was accepted by the mail server, otherwise a short reason.
+     */
+    public String sendNow(Long salonId, String to, String subject, String html, String text,
+                          Map<String, String> headers, String fromName) {
+        SmtpFields s = senderFor(salonId);
+        if (!s.usable()) return "Email isn't set up";
+        if (to == null || !EMAIL.matcher(to).matches()) return "No valid email address";
+        try {
+            deliver(s, to, new Rendered(subject.replaceAll("[\\r\\n]+", " "), html, text), headers, fromName);
+            return null;
+        } catch (Exception e) {
+            log.warn("Marketing email to {} failed: {}", mask(to), e.getMessage());
+            return friendly(e);
+        }
+    }
+
+    /** Which account this studio's email goes out from: OWN, DEFAULT or NONE, and the from address. */
+    @Transactional(readOnly = true)
+    public Map<String, Object> senderSummary(Long salonId) {
+        StudioEmailSettings own = salonId == null ? null : studioRepo.findById(salonId).orElse(null);
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (own != null && own.usable()) {
+            m.put("source", "OWN");
+            m.put("fromAddress", own.getFromAddress());
+        } else if (settings().usable()) {
+            m.put("source", "DEFAULT");
+            m.put("fromAddress", settings().getFromAddress());
+        } else {
+            m.put("source", "NONE");
+        }
+        m.put("ready", !"NONE".equals(m.get("source")));
+        return m;
+    }
+
+    void deliver(SmtpFields s, String to, Rendered r, Map<String, String> headers, String fromName) throws Exception {
         Properties p = new Properties();
         int port = s.getPort() == null ? 587 : s.getPort();
         EmailSettings.Security sec = s.getSecurity() == null ? EmailSettings.Security.STARTTLS : s.getSecurity();
@@ -527,7 +567,11 @@ public class EmailService {
         if (sec != EmailSettings.Security.NONE) p.put(prefix + "ssl.checkserveridentity", "true");
         Session session = Session.getInstance(p);
         MimeMessage msg = new MimeMessage(session);
-        msg.setFrom(new InternetAddress(s.getFromAddress(), notBlank(s.getFromName()) ? s.getFromName() : "Vela Muse", "UTF-8"));
+        String name = notBlank(fromName) ? fromName : notBlank(s.getFromName()) ? s.getFromName() : "Vela Muse";
+        msg.setFrom(new InternetAddress(s.getFromAddress(), name, "UTF-8"));
+        if (headers != null) {
+            for (Map.Entry<String, String> h : headers.entrySet()) msg.setHeader(h.getKey(), h.getValue());
+        }
         if (notBlank(s.getReplyTo())) msg.setReplyTo(new InternetAddress[]{new InternetAddress(s.getReplyTo())});
         msg.setRecipient(Message.RecipientType.TO, new InternetAddress(to));
         msg.setSubject(r.subject(), "UTF-8");

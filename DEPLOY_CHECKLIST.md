@@ -103,6 +103,25 @@ OPENAI_API_KEY=
       permission once. The "Announcement or reminder" email template is added automatically.
       Portfolio share links use the web address set for billing (`/p/<link>`), so check it is the real
       site address. Announcements to clients go to the app only (no email) until marketing is decided.
+- [ ] Marketing (campaigns and automatic messages by app, email, text and WhatsApp): the tables
+      `message_provider`, `marketing_campaign`, `marketing_recipient`, `marketing_optout`,
+      `marketing_automation` and `marketing_automation_log` are created on start, plus `marketing` columns
+      on the platform and business switches (empty means on) and five client columns on `users`
+      (`email_offers`, `whatsapp_offers`, `whatsapp_consent_at`, `whatsapp_consent_phone`, `birthday_md`).
+      Existing **School Director** roles get "Run marketing" once; plain managers have it by default.
+  - **`VELA_SECRETS_KEY` must be set** (32 bytes, base64) before anyone saves email, text or WhatsApp keys:
+    they are stored encrypted with it, and changing it later makes the saved keys unreadable.
+  - Sending keys are entered in the app, never in files: the Vela Muse default email on the admin
+    **Email settings** page, the default text/WhatsApp keys on the admin marketing page, and each business's
+    own keys under **Marketing → Sending setup**. A business without its own keys uses the default.
+  - Unsubscribe links and the email open check use the web address set for billing
+    (`<web>/u/<link>` and `<web>/api/v1/public/marketing/...`), so it must be the real site address and
+    nginx must pass `/api/` through (it already does).
+  - Do **not** set `vela.providers.allow-local` or the `vela.providers.*-base` / `vela.marketing.*-hour`
+    settings on the live server; they exist only for the local test server.
+  - Texts and WhatsApp go out 9 AM–8 PM in each business's time zone; automatic messages 10 AM–6 PM.
+  - US rules: texts need A2P 10DLC registration in Twilio, WhatsApp marketing needs a Meta-approved template,
+    and each business should add its postal address (it is printed at the bottom of marketing emails).
 
 ## 6. Mobile app: build
 

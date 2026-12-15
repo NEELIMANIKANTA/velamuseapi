@@ -40,6 +40,10 @@ public class PlatformFeatures {
     @Column(name = "portfolios")
     private Boolean portfolios;
 
+    /** Marketing to clients: campaigns and automatic messages by app, email, text or WhatsApp. */
+    @Column(name = "marketing")
+    private Boolean marketing;
+
     @Column(name = "updated_by", length = 160)
     private String updatedBy;
 
