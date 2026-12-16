@@ -125,6 +125,7 @@ public class AcademyService {
     private com.vela.billing.BillingService billing;
 
     private final VideoStore store;
+    private final com.vela.school.StudentScope scope;
     private final VideoAssetRepository videos;
     private final LessonRepository lessons;
     private final LessonAssignmentRepository assignments;
@@ -331,7 +332,7 @@ public class AcademyService {
         List<User> list = p.getSalonId() != null
                 ? users.findBySalonIdAndRole(p.getSalonId(), Role.ROLE_STUDENT)
                 : users.findByRole(Role.ROLE_STUDENT);
-        return list.stream().filter(User::isActive)
+        return scope.filter(p, p.getSalonId(), list, User::getUserId).stream().filter(User::isActive)
                 .map(u -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("userId", u.getUserId());
@@ -349,10 +350,17 @@ public class AcademyService {
     /** Assign to students and/or whole classes (each student once). */
     @Transactional
     public Map<String, Object> assign(Long lessonId, List<Long> studentIds, List<Long> classIds, LocalDate dueDate, boolean requirePractice) {
+        UserPrincipal me = access.current();
+        // Instructors limited to their own students: a student picked by name must be theirs; from a class, only theirs get it.
+        if (studentIds != null) {
+            for (Long sid : studentIds) {
+                if (me.getSalonId() != null) scope.check(me, me.getSalonId(), sid);
+            }
+        }
         if (classIds != null && !classIds.isEmpty()) {
             Set<Long> all = new LinkedHashSet<>(studentIds == null ? List.of() : studentIds);
-            all.addAll(classService.studentsOf(classIds, access.current()));
-            if (all.isEmpty()) throw new IllegalArgumentException("That class has no students yet");
+            all.addAll(scope.filter(me, me.getSalonId(), classService.studentsOf(classIds, me), x -> x));
+            if (all.isEmpty()) throw new IllegalArgumentException("That class has no students of yours yet");
             studentIds = new ArrayList<>(all);
         }
         UserPrincipal p = lessonManager();
@@ -490,7 +498,8 @@ public class AcademyService {
         List<PracticeSubmission> list = AccessRules.isAdmin(p) && p.getSalonId() == null
                 ? practice.findByStatusOrderByCreatedAtAsc(PracticeSubmission.Status.SUBMITTED)
                 : practice.findBySalonIdAndStatusOrderByCreatedAtAsc(p.getSalonId(), PracticeSubmission.Status.SUBMITTED);
-        return list.stream().filter(s -> !Objects.equals(s.getStudentUserId(), p.getUserId()))
+        return scope.filter(p, p.getSalonId(), list, PracticeSubmission::getStudentUserId).stream()
+                .filter(s -> !Objects.equals(s.getStudentUserId(), p.getUserId()))
                 .map(this::practiceJson).toList();
     }
 

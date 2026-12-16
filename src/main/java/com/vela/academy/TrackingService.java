@@ -42,6 +42,7 @@ public class TrackingService {
     static final List<String> SKILL_LEVELS = List.of("", "Beginning", "Developing", "Competent", "Mastered");
 
     private final LessonRepository lessons;
+    private final com.vela.school.StudentScope scope;
     private final LessonAssignmentRepository assignments;
     private final PracticeSubmissionRepository practice;
     private final ServiceLogRepository logs;
@@ -90,6 +91,7 @@ public class TrackingService {
         if (!AccessRules.isAdmin(p) && !Objects.equals(p.getSalonId(), salonOf(u))) {
             throw new AccessDeniedException("This student belongs to another school");
         }
+        scope.check(p, salonOf(u), u.getUserId());
         return u;
     }
 
@@ -176,7 +178,7 @@ public class TrackingService {
         m.put("classes", classes.findBySalonIdOrderByNameAsc(salon).stream()
                 .map(c -> Map.<String, Object>of("id", c.getId(), "name", c.getName())).toList());
         m.put("classId", classId);
-        m.put("students", trackerRows(salon, classId));
+        m.put("students", scope.filter(p, salon, trackerRows(salon, classId), r -> ((Number) r.get("userId")).longValue()));
         m.put("hasGoals", !serviceList(salon).goals().isEmpty());
         return m;
     }
@@ -545,7 +547,8 @@ public class TrackingService {
         UserPrincipal p = staffViewer();
         List<ServiceLog> list = AccessRules.isAdmin(p) && salonId == null
                 ? logs.findByStatusOrderByCreatedAtAsc(ServiceLog.Status.PENDING)
-                : logs.findBySalonIdAndStatusOrderByCreatedAtAsc(salonOf(p, salonId), ServiceLog.Status.PENDING);
+                : scope.filter(p, salonOf(p, salonId), logs.findBySalonIdAndStatusOrderByCreatedAtAsc(salonOf(p, salonId), ServiceLog.Status.PENDING),
+                        ServiceLog::getStudentUserId);
         return list.stream().map(l -> entryJson(l, p)).toList();
     }
 

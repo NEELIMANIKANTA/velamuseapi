@@ -67,7 +67,7 @@ public class StudentIntakeService {
     /** Admin (any school, picked) or anyone with Team management at their own school. */
     UserPrincipal adder() {
         UserPrincipal p = access.current();
-        if (AccessRules.isAdmin(p) || AccessRules.can(p, Permission.TEAM_MANAGE)) return p;
+        if (AccessRules.isAdmin(p) || AccessRules.can(p, Permission.STUDENTS_MANAGE) || AccessRules.can(p, Permission.TEAM_MANAGE)) return p;
         throw new AccessDeniedException("Your role doesn't allow adding students");
     }
 

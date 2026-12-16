@@ -52,6 +52,14 @@ public class SchoolSettings {
     @Column(name = "finish_word", length = 20)
     private String finishWord;
 
+    /** Instructors see only the students they mentor (off by default: everyone sees every student). */
+    @Column(name = "own_students_only")
+    private Boolean ownStudentsOnly;
+
+    public boolean isOwnStudentsOnly() {
+        return Boolean.TRUE.equals(ownStudentsOnly);
+    }
+
     @Column(name = "updated_at")
     private Instant updatedAt;
 

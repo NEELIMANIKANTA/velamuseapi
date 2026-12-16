@@ -22,8 +22,11 @@ public enum Permission {
     LEAVE_APPROVE_MENTEES("Leave", "Approve their own students' leave", "Approve or reject leave for the students assigned to them.",
             Set.of(Role.ROLE_STYLIST), Set.of(Role.ROLE_STYLIST)),
 
+    STUDENTS_MANAGE("Students", "Add and remove students",
+            "Add students one by one, from a file or with the registration link, approve sign-ups, and put students on hold, finish, withdraw or restore them.",
+            Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER)),
     MENTORS_ASSIGN("Students", "Assign mentors to students", "Choose each student's mentor or instructor.",
-            Set.of(Role.ROLE_MANAGER), Set.of(Role.ROLE_MANAGER)),
+            Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER)),
     CONSULT_APPROVE("Students", "Approve student consultations",
             "Review and approve consultations that students send for approval. Stylists also need a verified licence.",
             Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST), Set.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST)),

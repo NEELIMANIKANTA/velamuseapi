@@ -74,7 +74,7 @@ public class JoinService {
 
     private UserPrincipal manager() {
         UserPrincipal p = access.current();
-        if (AccessRules.isAdmin(p) || AccessRules.can(p, Permission.TEAM_MANAGE)) return p;
+        if (AccessRules.isAdmin(p) || AccessRules.can(p, Permission.STUDENTS_MANAGE) || AccessRules.can(p, Permission.TEAM_MANAGE)) return p;
         throw new AccessDeniedException("Your role doesn't allow managing student sign-ups");
     }
 
@@ -369,7 +369,8 @@ public class JoinService {
         for (Role role : List.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST)) {
             for (User u : users.findBySalonIdAndRole(salon, role)) {
                 if (!u.isActive() || !sent.add(u.getUserId())) continue;
-                if (permissions.effective(u).contains(Permission.TEAM_MANAGE)) notifier.inbox(u.getUserId(), "SCHOOL", title, body, link);
+                Set<Permission> has = permissions.effective(u);
+                if (has.contains(Permission.STUDENTS_MANAGE) || has.contains(Permission.TEAM_MANAGE)) notifier.inbox(u.getUserId(), "SCHOOL", title, body, link);
             }
         }
     }

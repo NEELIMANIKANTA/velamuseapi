@@ -51,6 +51,7 @@ public class SchoolService {
             new Object[]{"State board prep", "Mock exams and practice for the written and practical state board.", 0.85});
 
     private final SchoolSettingsRepository settingsRepo;
+    private final StudentScope scope;
     private final AttendanceEntryRepository entries;
     private final StudentProgressRepository progressRepo;
     private final RoadmapStageRepository stagesRepo;
@@ -123,6 +124,7 @@ public class SchoolService {
         if (!AccessRules.isAdmin(p) && !Objects.equals(p.getSalonId(), salonOf(u))) {
             throw new AccessDeniedException("This student belongs to another school");
         }
+        if (!Objects.equals(p.getUserId(), u.getUserId())) scope.check(p, salonOf(u), u.getUserId());
         return u;
     }
 
@@ -170,6 +172,7 @@ public class SchoolService {
         m.put("schedule", sched);
         m.put("programmeWord", EnrolmentService.programmeWord(s));
         m.put("finishWord", EnrolmentService.finishWord(s));
+        m.put("ownStudentsOnly", s.isOwnStudentsOnly());
         m.put("updatedAt", s.getUpdatedAt());
         m.put("updatedByName", s.getUpdatedByName());
         return m;
@@ -199,7 +202,8 @@ public class SchoolService {
     }
 
     public record SettingsInput(Integer requiredHours, String countBy, Integer maxHoursPerDay, Integer weeklyTargetHours,
-                                Integer backfillDays, Map<String, Integer> schedule, String programmeWord, String finishWord) {}
+                                Integer backfillDays, Map<String, Integer> schedule, String programmeWord, String finishWord,
+                                Boolean ownStudentsOnly) {}
 
     @Transactional
     public Map<String, Object> getSettings(Long salonId) {
@@ -262,6 +266,7 @@ public class SchoolService {
                     .orElseThrow(() -> new IllegalArgumentException("Finishing is called Completed or Graduated"));
             s.setFinishWord(match);
         }
+        if (in.ownStudentsOnly() != null) s.setOwnStudentsOnly(in.ownStudentsOnly());
         for (int h : schedule(s).values()) {
             if (h > s.getMaxHoursPerDay()) throw new IllegalArgumentException("A class day can't be longer than the daily limit of " + s.getMaxHoursPerDay() + " hours");
         }
@@ -753,6 +758,7 @@ public class SchoolService {
     private AttendanceEntry ofMySchool(Long id, UserPrincipal p) {
         AttendanceEntry e = entries.findById(id == null ? -1L : id).orElseThrow(() -> new IllegalArgumentException("Entry not found"));
         if (!AccessRules.isAdmin(p) && !Objects.equals(p.getSalonId(), e.getSalonId())) throw new AccessDeniedException("This entry belongs to another school");
+        scope.check(p, e.getSalonId(), e.getStudentUserId());
         return e;
     }
 
@@ -760,7 +766,8 @@ public class SchoolService {
     public List<Map<String, Object>> pending(Long salonId) {
         UserPrincipal p = confirmer();
         Long salon = salonOf(p, salonId);
-        return entries.findBySalonIdAndStatusInOrderByDayAscIdAsc(salon, List.of(AttendanceEntry.Status.PENDING, AttendanceEntry.Status.OPEN))
+        return scope.filter(p, salon, entries.findBySalonIdAndStatusInOrderByDayAscIdAsc(salon,
+                        List.of(AttendanceEntry.Status.PENDING, AttendanceEntry.Status.OPEN)), AttendanceEntry::getStudentUserId)
                 .stream().map(e -> entryJson(e, p)).toList();
     }
 
@@ -953,7 +960,7 @@ public class SchoolService {
         m.put("classId", classId);
         m.put("stages", stages(salon).stream().map(SchoolService::stageJson).toList());
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Row r : rows(salon, classId)) {
+        for (Row r : scope.filter(p, salon, rows(salon, classId), x -> x.user().getUserId())) {
             Map<String, Object> x = new LinkedHashMap<>();
             x.put("userId", r.user().getUserId());
             x.put("fullName", r.user().getFullName());
@@ -1003,7 +1010,11 @@ public class SchoolService {
 
     /** Checks who may export and returns the school. */
     public Long exportSalon(Long salonId) {
-        return salonOf(viewer(), salonId);
+        UserPrincipal p = viewer();
+        Long salon = salonOf(p, salonId);
+        // An export lists every student, so it isn't offered to instructors limited to their own students.
+        if (scope.limited(p, salon)) throw new AccessDeniedException("Exports include every student. Ask your School Director for one.");
+        return salon;
     }
 
     static String csv(List<List<Object>> rows) {

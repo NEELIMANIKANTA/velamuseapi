@@ -54,6 +54,9 @@ public class ConsultationServiceImpl implements ConsultationService {
     private final SalonChairSettingsRepository chairSettings;
     private final ConsultationAmendmentRepository amendments;
     private final UserRepository users;
+    /** Which students a staff member sees (a school can limit instructors to their own students). */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.vela.school.StudentScope scope;
     private final JsonMapper json;
 
     /** Salon hours and the student daily limit live in the catalog module. */
@@ -514,6 +517,13 @@ public class ConsultationServiceImpl implements ConsultationService {
         List<ConsultationRecord> rows = isAdmin(p)
                 ? consultations.findBySupervisionStatusOrderBySupervisionRequestedAtAsc("REQUESTED")
                 : consultations.findBySupervisionStatusAndSalonIdOrderBySupervisionRequestedAtAsc("REQUESTED", p.getSalonId());
+        if (!isAdmin(p) && scope.limited(p, p.getSalonId())) {
+            // Students' consultations: only this instructor's own students. Stylists' consultations stay for everyone who approves.
+            java.util.Set<Long> own = scope.mine(p);
+            java.util.Set<Long> students = users.findBySalonIdAndRole(p.getSalonId(), Role.ROLE_STUDENT).stream()
+                    .map(com.vela.entity.User::getUserId).collect(java.util.stream.Collectors.toSet());
+            rows = rows.stream().filter(r -> !students.contains(r.getCreatedByUserId()) || own.contains(r.getCreatedByUserId())).toList();
+        }
         return rows.stream().map(this::supervisionOf).toList();
     }
 

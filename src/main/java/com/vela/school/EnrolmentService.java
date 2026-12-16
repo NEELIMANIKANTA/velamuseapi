@@ -41,6 +41,7 @@ public class EnrolmentService {
     private static final String SYSTEM = "Vela Muse";
 
     private final UserRepository users;
+    private final StudentScope scope;
     private final StudentProgressRepository progressRepo;
     private final EnrolmentEventRepository events;
     private final SchoolSettingsRepository settingsRepo;
@@ -115,13 +116,14 @@ public class EnrolmentService {
 
     private UserPrincipal viewer() {
         UserPrincipal p = access.current();
-        if (AccessRules.isAdmin(p) || AccessRules.can(p, Permission.TEAM_MANAGE) || AccessRules.can(p, Permission.ATTENDANCE_CONFIRM)
+        if (AccessRules.isAdmin(p) || AccessRules.can(p, Permission.TEAM_MANAGE) || AccessRules.can(p, Permission.STUDENTS_MANAGE)
+                || AccessRules.can(p, Permission.ATTENDANCE_CONFIRM)
                 || AccessRules.can(p, Permission.PRACTICE_GRADE) || AccessRules.can(p, Permission.ANALYTICS_VIEW)) return p;
         throw new AccessDeniedException("Your role doesn't allow viewing the school's students");
     }
 
     private static boolean canChange(UserPrincipal p) {
-        return AccessRules.isAdmin(p) || AccessRules.can(p, Permission.TEAM_MANAGE);
+        return AccessRules.isAdmin(p) || AccessRules.can(p, Permission.TEAM_MANAGE) || AccessRules.can(p, Permission.STUDENTS_MANAGE);
     }
 
     private static Long schoolOf(UserPrincipal p, Long salonId) {
@@ -136,6 +138,7 @@ public class EnrolmentService {
         if (!AccessRules.isAdmin(p) && !Objects.equals(p.getSalonId(), salonOf(u))) {
             throw new AccessDeniedException("This student belongs to another school");
         }
+        scope.check(p, salonOf(u), u.getUserId());
         return u;
     }
 
@@ -162,7 +165,8 @@ public class EnrolmentService {
         SchoolSettings s = settings(salon);
         LocalDate today = counter.today(salon);
 
-        List<User> all = users.findBySalonIdAndRole(salon, Role.ROLE_STUDENT).stream().filter(u -> !placeholder(u)).toList();
+        List<User> all = scope.filter(p, salon, users.findBySalonIdAndRole(salon, Role.ROLE_STUDENT).stream().filter(u -> !placeholder(u)).toList(),
+                User::getUserId);
         Set<Long> ids = all.stream().map(User::getUserId).collect(Collectors.toSet());
         Map<Long, StudentProgress> prog = ids.isEmpty() ? Map.of()
                 : progressRepo.findByStudentUserIdIn(ids).stream().collect(Collectors.toMap(StudentProgress::getStudentUserId, x -> x));
