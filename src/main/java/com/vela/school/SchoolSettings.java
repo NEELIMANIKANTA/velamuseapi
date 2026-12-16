@@ -44,6 +44,14 @@ public class SchoolSettings {
     @Column(name = "schedule_hours", length = 120)
     private String scheduleHours;
 
+    /** What the school calls its course, e.g. "Programme", "Internship" or "Apprenticeship". Null: "Programme". */
+    @Column(name = "programme_word", length = 40)
+    private String programmeWord;
+
+    /** What the school calls finishing: "Completed" or "Graduated". Null: "Completed". */
+    @Column(name = "finish_word", length = 20)
+    private String finishWord;
+
     @Column(name = "updated_at")
     private Instant updatedAt;
 

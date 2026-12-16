@@ -37,6 +37,10 @@ public class EmailService {
     public static final String TEST_EMAIL = "TEST_EMAIL";
     public static final String CONSULTATION_SUMMARY = "CONSULTATION_SUMMARY";
     public static final String BUSINESS_MESSAGE = "BUSINESS_MESSAGE";
+    public static final String STUDENT_WELCOME = "STUDENT_WELCOME";
+    public static final String JOIN_CODE = "JOIN_CODE";
+    public static final String JOIN_APPROVED = "JOIN_APPROVED";
+    public static final String JOIN_DECLINED = "JOIN_DECLINED";
 
     /** Length of the template body columns (above 65,535, so MySQL uses MEDIUMTEXT). */
     public static final int BODY_COLUMN_LENGTH = 200_000;
@@ -160,7 +164,93 @@ public class EmailService {
                     {{message}}
 
                     From {{senderName}} at {{salonName}}. You can also read it in the {{appName}} app.""",
-                    "name,title,message,senderName,salonName,appName,supportEmail")
+                    "name,title,message,senderName,salonName,appName,supportEmail"),
+            new Default(STUDENT_WELCOME, "Welcome, new student",
+                    "Sent when a school adds a student (one by one or from a file). The student chooses a password with the link.",
+                    "Welcome to {{salonName}} on {{appName}}",
+                    """
+                    <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#241C16">
+                      <h2 style="font-family:Georgia,serif;font-weight:600">Welcome to {{salonName}}</h2>
+                      <p>Hi {{name}},</p>
+                      <p>{{salonName}} has added you as a student on {{appName}}. Here you'll see your lessons, log your practice and hours, and hear from your instructors.</p>
+                      <p>Choose a password to sign in. The link works once, for {{days}} days.</p>
+                      <p style="margin:28px 0"><a href="{{setPasswordLink}}" style="background:#241C16;color:#ffffff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Choose my password</a></p>
+                      <p style="font-size:13px;color:#6B5E52">Your email for signing in: {{email}}<br>If the button doesn't work, copy this link into your browser:<br>{{setPasswordLink}}</p>
+                      <p style="font-size:13px;color:#6B5E52">If the link has expired, use "Forgot password" on the sign-in page, or ask your school.</p>
+                      <p style="font-size:13px;color:#6B5E52">{{salonName}} · {{appName}}</p>
+                    </div>""",
+                    """
+                    Hi {{name}},
+
+                    {{salonName}} has added you as a student on {{appName}}. Here you'll see your lessons, log your practice and hours, and hear from your instructors.
+
+                    Choose a password to sign in (the link works once, for {{days}} days):
+                    {{setPasswordLink}}
+
+                    Your email for signing in: {{email}}
+                    If the link has expired, use "Forgot password" on the sign-in page, or ask your school.
+
+                    {{salonName}} · {{appName}}""",
+                    "name,email,salonName,setPasswordLink,days,appName,supportEmail"),
+            new Default(JOIN_CODE, "Student sign-up code",
+                    "Sent when someone signs up with a school's student registration link, to check the email is theirs.",
+                    "Your {{salonName}} sign-up code: {{code}}",
+                    """
+                    <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#241C16">
+                      <h2 style="font-family:Georgia,serif;font-weight:600">Your sign-up code</h2>
+                      <p>Use this code to finish signing up as a student at {{salonName}}:</p>
+                      <p style="font-size:30px;letter-spacing:6px;font-weight:bold;margin:20px 0">{{code}}</p>
+                      <p style="font-size:13px;color:#6B5E52">It works for {{minutes}} minutes. Didn't ask for this? You can ignore this email.</p>
+                      <p style="font-size:13px;color:#6B5E52">{{salonName}} · {{appName}}</p>
+                    </div>""",
+                    """
+                    Use this code to finish signing up as a student at {{salonName}}: {{code}}
+
+                    It works for {{minutes}} minutes. Didn't ask for this? You can ignore this email.
+
+                    {{salonName}} · {{appName}}""",
+                    "code,minutes,salonName,appName,supportEmail"),
+            new Default(JOIN_APPROVED, "Student sign-up approved",
+                    "Sent when a school approves someone who signed up with its student registration link.",
+                    "You're in: {{salonName}} on {{appName}}",
+                    """
+                    <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#241C16">
+                      <h2 style="font-family:Georgia,serif;font-weight:600">You're in</h2>
+                      <p>Hi {{name}},</p>
+                      <p>{{salonName}} approved your sign-up. Sign in to {{appName}} with {{email}} and the password you chose.</p>
+                      <p style="margin:28px 0"><a href="{{signInLink}}" style="background:#241C16;color:#ffffff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Sign in</a></p>
+                      <p style="font-size:13px;color:#6B5E52">{{salonName}} · {{appName}}</p>
+                    </div>""",
+                    """
+                    Hi {{name}},
+
+                    {{salonName}} approved your sign-up. Sign in to {{appName}} with {{email}} and the password you chose:
+                    {{signInLink}}
+
+                    {{salonName}} · {{appName}}""",
+                    "name,email,salonName,signInLink,appName,supportEmail"),
+            new Default(JOIN_DECLINED, "Student sign-up not approved",
+                    "Sent when a school doesn't approve someone who signed up with its student registration link.",
+                    "Your sign-up at {{salonName}}",
+                    """
+                    <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#241C16">
+                      <h2 style="font-family:Georgia,serif;font-weight:600">About your sign-up</h2>
+                      <p>Hi {{name}},</p>
+                      <p>{{salonName}} didn't approve your student sign-up.</p>
+                      <p style="white-space:pre-line">{{reason}}</p>
+                      <p style="font-size:13px;color:#6B5E52">Questions? Contact the school directly.</p>
+                      <p style="font-size:13px;color:#6B5E52">{{salonName}} · {{appName}}</p>
+                    </div>""",
+                    """
+                    Hi {{name}},
+
+                    {{salonName}} didn't approve your student sign-up.
+                    {{reason}}
+
+                    Questions? Contact the school directly.
+
+                    {{salonName}} · {{appName}}""",
+                    "name,salonName,reason,appName,supportEmail")
     );
 
     /**

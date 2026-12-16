@@ -9,4 +9,6 @@ public interface StudentMentorRepository extends JpaRepository<StudentMentor, Lo
     List<StudentMentor> findByMentorUserId(Long mentorUserId);
 
     List<StudentMentor> findByStudentUserId(Long studentUserId);
+
+    List<StudentMentor> findBySalonId(Long salonId);
 }

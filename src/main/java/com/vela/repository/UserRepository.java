@@ -45,6 +45,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
            countQuery = "SELECT COUNT(DISTINCT u) FROM User u JOIN u.roles r WHERE r = :role AND (LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) OR u.phone LIKE CONCAT('%', :search, '%'))")
     Page<User> findByRoleAndSearch(@Param("role") Role role, @Param("search") String search, Pageable pageable);
 
+    @Query("SELECT DISTINCT u FROM User u JOIN u.roles r WHERE r = :role")
+    List<User> findAllWithRole(@Param("role") Role role);
+
     @Query("SELECT u FROM User u JOIN u.roles r WHERE u.salon.salonId = :salonId AND r = :role")
     List<User> findBySalonIdAndRole(@Param("salonId") Long salonId, @Param("role") Role role);
 

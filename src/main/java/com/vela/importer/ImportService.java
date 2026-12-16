@@ -60,37 +60,11 @@ public class ImportService {
         return salons.findById(id).orElseThrow(() -> new IllegalArgumentException("Business not found"));
     }
 
-    private record Sheet(Map<String, Integer> cols, List<List<String>> rows) {
-        String get(List<String> row, String... names) {
-            for (String n : names) {
-                Integer i = cols.get(n);
-                if (i != null && i < row.size() && !row.get(i).isBlank()) return row.get(i).trim();
-            }
-            return null;
-        }
-
-        boolean has(String... names) {
-            return Arrays.stream(names).anyMatch(cols::containsKey);
-        }
+    private static SheetFile read(MultipartFile file) throws IOException {
+        return SheetFile.read(file, MAX_ROWS);
     }
 
-    private static Sheet read(MultipartFile file) throws IOException {
-        if (file == null || file.isEmpty()) throw new IllegalArgumentException("Choose a CSV file");
-        if (file.getSize() > MAX_BYTES) throw new IllegalArgumentException("The file is larger than 2 MB. Split it into smaller files.");
-        String name = Optional.ofNullable(file.getOriginalFilename()).orElse("").toLowerCase(Locale.ROOT);
-        if (name.endsWith(".xlsx") || name.endsWith(".xls")) {
-            throw new IllegalArgumentException("Save the spreadsheet as CSV first (File > Save as > CSV), then choose that file.");
-        }
-        List<List<String>> all = Csv.parse(new String(file.getBytes(), StandardCharsets.UTF_8));
-        if (all.size() < 2) throw new IllegalArgumentException("The file needs a heading row and at least one row of data");
-        if (all.size() - 1 > MAX_ROWS) throw new IllegalArgumentException("Import at most " + MAX_ROWS + " rows at a time");
-        Map<String, Integer> cols = new LinkedHashMap<>();
-        List<String> head = all.get(0);
-        for (int i = 0; i < head.size(); i++) cols.putIfAbsent(Csv.key(head.get(i)), i);
-        return new Sheet(cols, all.subList(1, all.size()));
-    }
-
-    private static String nameOf(Sheet s, List<String> row) {
+    private static String nameOf(SheetFile s, List<String> row) {
         String full = s.get(row, "name", "fullname", "clientname", "client", "customername", "customer");
         if (full != null) return full;
         String first = s.get(row, "firstname", "first", "clientfirstname");
@@ -154,7 +128,7 @@ public class ImportService {
     @Transactional
     public Map<String, Object> clients(MultipartFile file, boolean commit, Long salonId) throws IOException {
         Salon salon = target(salonId);
-        Sheet s = read(file);
+        SheetFile s = read(file);
         if (!s.has("email", "emailaddress", "clientemail")) throw new IllegalArgumentException("The file needs an Email column");
         List<Map<String, Object>> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -248,7 +222,7 @@ public class ImportService {
     public Map<String, Object> appointments(MultipartFile file, boolean commit, boolean reminders, Long salonId) throws IOException {
         Salon salon = target(salonId);
         UserPrincipal me = access.current();
-        Sheet s = read(file);
+        SheetFile s = read(file);
         if (!s.has("date", "appointmentdate", "day", "start", "startdate")) throw new IllegalArgumentException("The file needs a Date column");
         if (!s.has("service", "servicename", "services", "appointmenttype")) throw new IllegalArgumentException("The file needs a Service column");
         ZoneId zone = ZoneId.of(com.vela.config.UsTimeZones.orDefault(salon.getTimeZone()));

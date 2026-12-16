@@ -23,6 +23,7 @@ public class SchoolController {
 
     private final SchoolService school;
     private final ExportLinkSigner signer;
+    private final EnrolmentService enrolments;
 
     // ---- the school's rules and roadmap
 
@@ -84,6 +85,26 @@ public class SchoolController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> overview(@RequestParam(name = "salonId", required = false) Long salonId,
                                                                      @RequestParam(name = "classId", required = false) Long classId) {
         return ResponseEntity.ok(ApiResponse.ok(school.overview(salonId, classId), "Attendance and hours"));
+    }
+
+    // ---- students: current and past, and their place at the school
+
+    @GetMapping("/students")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> students(@RequestParam(name = "salonId", required = false) Long salonId,
+                                                                     @RequestParam(name = "status", required = false) String status,
+                                                                     @RequestParam(name = "q", required = false) String q) {
+        return ResponseEntity.ok(ApiResponse.ok(enrolments.list(salonId, status, q), "Students"));
+    }
+
+    @GetMapping("/students/{id}/enrolment")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> enrolment(@PathVariable("id") Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(enrolments.detail(id), "Student status"));
+    }
+
+    @PostMapping("/students/{id}/status")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> status(@PathVariable("id") Long id, @RequestBody EnrolmentService.ChangeInput in) {
+        Map<String, Object> d = enrolments.change(id, in);
+        return ResponseEntity.ok(ApiResponse.ok(d, d.get("fullName") + " is now " + String.valueOf(d.get("label")).toLowerCase()));
     }
 
     @GetMapping("/students/{id}")

@@ -35,6 +35,7 @@ public class UserServiceImpl implements UserService {
     private final PasswordEncoder passwordEncoder;
     private final com.vela.service.StorageService storageService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private final com.vela.school.EnrolmentService enrolments;
 
     @jakarta.annotation.PostConstruct
     public void ensureAvatarColumnIsLongText() {
@@ -251,6 +252,7 @@ public class UserServiceImpl implements UserService {
         // Soft delete for safety
         user.setActive(false);
         userRepository.save(user);
+        enrolments.onAccountSwitched(user);
         log.info("Soft-deleted (deactivated) user ID: {}", userId);
     }
 
@@ -261,6 +263,8 @@ public class UserServiceImpl implements UserService {
                 .orElseThrow(() -> new IllegalArgumentException("User not found with ID: " + userId));
         user.setActive(!user.isActive());
         User saved = userRepository.save(user);
+        // A student's account going off or on also moves them to Withdrawn or back to Active.
+        enrolments.onAccountSwitched(saved);
         log.info("Toggled active status for user ID: {} to {}", userId, saved.isActive());
         return UserResponse.fromEntity(saved);
     }

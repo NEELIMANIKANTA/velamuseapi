@@ -73,6 +73,21 @@ public class SchoolService {
         return p;
     }
 
+    /** A student who may add hours now: not on hold, waiting, finished or withdrawn. */
+    private UserPrincipal attendingStudent() {
+        UserPrincipal p = student();
+        User u = users.findById(p.getUserId()).orElseThrow(() -> new IllegalArgumentException("Account not found"));
+        EnrolmentStatus st = EnrolmentService.statusOf(u, progressRepo.findById(u.getUserId()).orElse(null));
+        switch (st) {
+            case ON_HOLD -> throw new IllegalArgumentException("Your place at the school is on hold, so hours can't be added. Ask your school.");
+            case WAITING -> throw new IllegalArgumentException("Your school hasn't accepted you yet");
+            case COMPLETED, WITHDRAWN -> throw new IllegalArgumentException("You're no longer a current student at this school");
+            default -> {
+            }
+        }
+        return p;
+    }
+
     private UserPrincipal confirmer() {
         UserPrincipal p = access.current();
         if (AccessRules.isAdmin(p) || AccessRules.can(p, Permission.ATTENDANCE_CONFIRM)) return p;
@@ -114,9 +129,14 @@ public class SchoolService {
     // ------------------------------------------------------------------ settings and roadmap
 
     SchoolSettings settings(Long salon) {
-        return settingsRepo.findById(salon).orElseGet(() -> SchoolSettings.builder().salonId(salon)
+        return settingsRepo.findById(salon).orElseGet(() -> defaults(salon));
+    }
+
+    /** A school's rules before it has saved any. */
+    static SchoolSettings defaults(Long salon) {
+        return SchoolSettings.builder().salonId(salon)
                 .requiredHours(DEFAULT_REQUIRED_HOURS).countBy(SchoolSettings.CountBy.CLOCK).maxHoursPerDay(DEFAULT_MAX_HOURS_PER_DAY)
-                .weeklyTargetHours(DEFAULT_WEEKLY_HOURS).backfillDays(DEFAULT_BACKFILL_DAYS).scheduleHours(DEFAULT_SCHEDULE).build());
+                .weeklyTargetHours(DEFAULT_WEEKLY_HOURS).backfillDays(DEFAULT_BACKFILL_DAYS).scheduleHours(DEFAULT_SCHEDULE).build();
     }
 
     static Map<DayOfWeek, Integer> schedule(SchoolSettings s) {
@@ -148,6 +168,8 @@ public class SchoolService {
         Map<String, Integer> sched = new LinkedHashMap<>();
         schedule(s).forEach((d, h) -> sched.put(d.name().substring(0, 3), h));
         m.put("schedule", sched);
+        m.put("programmeWord", EnrolmentService.programmeWord(s));
+        m.put("finishWord", EnrolmentService.finishWord(s));
         m.put("updatedAt", s.getUpdatedAt());
         m.put("updatedByName", s.getUpdatedByName());
         return m;
@@ -177,7 +199,7 @@ public class SchoolService {
     }
 
     public record SettingsInput(Integer requiredHours, String countBy, Integer maxHoursPerDay, Integer weeklyTargetHours,
-                                Integer backfillDays, Map<String, Integer> schedule) {}
+                                Integer backfillDays, Map<String, Integer> schedule, String programmeWord, String finishWord) {}
 
     @Transactional
     public Map<String, Object> getSettings(Long salonId) {
@@ -228,6 +250,17 @@ public class SchoolService {
                 cur.put(d, h);
             }
             s.setScheduleHours(cur.entrySet().stream().map(e -> e.getKey().name().substring(0, 3) + "=" + e.getValue()).collect(Collectors.joining(",")));
+        }
+        if (in.programmeWord() != null) {
+            String w = in.programmeWord().trim().replaceAll("\\s+", " ");
+            if (w.length() < 2 || w.length() > 40) throw new IllegalArgumentException("The programme name must be 2 to 40 characters");
+            s.setProgrammeWord(w);
+        }
+        if (in.finishWord() != null) {
+            String w = in.finishWord().trim();
+            String match = EnrolmentService.FINISH_WORDS.stream().filter(x -> x.equalsIgnoreCase(w)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Finishing is called Completed or Graduated"));
+            s.setFinishWord(match);
         }
         for (int h : schedule(s).values()) {
             if (h > s.getMaxHoursPerDay()) throw new IllegalArgumentException("A class day can't be longer than the daily limit of " + s.getMaxHoursPerDay() + " hours");
@@ -488,10 +521,13 @@ public class SchoolService {
                 && e.getStatus() != AttendanceEntry.Status.OPEN).mapToInt(AttendanceEntry::getMinutes).sum();
         m.put("todayHours", h1(usedToday));
         boolean clock = s.getCountBy() == SchoolSettings.CountBy.CLOCK;
-        m.put("canClockIn", !staff && clock && open == null && usedToday < s.getMaxHoursPerDay() * 60);
-        m.put("canCheckIn", !staff && !clock && scheduledToday > 0 && list.stream().noneMatch(e -> e.getDay().equals(today)
+        boolean attending = EnrolmentService.statusOf(u, prog) == EnrolmentStatus.ACTIVE;
+        m.put("canAddHours", !staff && attending);
+        m.put("canClockIn", !staff && attending && clock && open == null && usedToday < s.getMaxHoursPerDay() * 60);
+        m.put("canCheckIn", !staff && attending && !clock && scheduledToday > 0 && list.stream().noneMatch(e -> e.getDay().equals(today)
                 && e.getSource() == AttendanceEntry.Source.SCHEDULE && e.getStatus() != AttendanceEntry.Status.REJECTED));
         m.put("hours", hoursJson(h));
+        m.put("enrolment", EnrolmentService.block(u, prog, s));
         m.put("roadmap", roadmapJson(salon, prog, h));
         m.put("suggestions", gaps(salon, serviceLogs.findByStudentUserIdOrderByPerformedOnDescIdDesc(u.getUserId()), h.projected(), today));
         m.put("entries", list.stream().limit(60).map(e -> entryJson(e, viewer)).toList());
@@ -533,7 +569,7 @@ public class SchoolService {
 
     @Transactional
     public Map<String, Object> clockIn() {
-        UserPrincipal p = student();
+        UserPrincipal p = attendingStudent();
         Long salon = p.getSalonId();
         SchoolSettings s = settings(salon);
         if (s.getCountBy() != SchoolSettings.CountBy.CLOCK) throw new IllegalArgumentException("Your school counts hours by the class schedule. Tap I'm here instead.");
@@ -570,6 +606,12 @@ public class SchoolService {
         return true;
     }
 
+    /** Ends the student's clock-in now, if they have one (they were put on hold, finished or left). */
+    void endOpenClockIn(Long studentId) {
+        entries.findFirstByStudentUserIdAndStatus(studentId, AttendanceEntry.Status.OPEN)
+                .ifPresent(e -> close(e, now(e.getSalonId()), settings(e.getSalonId()), false));
+    }
+
     @Transactional
     public Map<String, Object> clockOut() {
         UserPrincipal p = student();
@@ -584,7 +626,7 @@ public class SchoolService {
     /** Schedule mode: today counts the class hours on the schedule. */
     @Transactional
     public Map<String, Object> checkIn() {
-        UserPrincipal p = student();
+        UserPrincipal p = attendingStudent();
         Long salon = p.getSalonId();
         SchoolSettings s = settings(salon);
         if (s.getCountBy() != SchoolSettings.CountBy.SCHEDULE) throw new IllegalArgumentException("Your school counts hours by clock-in. Tap Clock in instead.");
@@ -670,7 +712,7 @@ public class SchoolService {
             entries.save(e);
             return entryJson(e, p);
         }
-        student();
+        attendingStudent();
         Long salon = p.getSalonId();
         SchoolSettings s = settings(salon);
         LocalDate today = counter.today(salon);
@@ -794,7 +836,7 @@ public class SchoolService {
         return entryJson(e, p);
     }
 
-    public record ProgressInput(LocalDate startDate, Double transferHours, Long stageId) {}
+    public record ProgressInput(LocalDate startDate, Double transferHours, Long stageId, String programme) {}
 
     @Transactional
     public Map<String, Object> saveProgress(Long studentId, ProgressInput in) {
@@ -814,6 +856,11 @@ public class SchoolService {
             }
             sp.setTransferMinutes((int) Math.round(in.transferHours() * 60));
         }
+        if (in.programme() != null) {
+            String pr = in.programme().trim().replaceAll("\\s+", " ");
+            if (pr.length() > 80) throw new IllegalArgumentException("The programme is up to 80 characters");
+            sp.setProgramme(pr.isEmpty() ? null : pr);
+        }
         if (in.stageId() != null && !Objects.equals(in.stageId(), sp.getStageId())) {
             RoadmapStage st = stages(salon).stream().filter(x -> Objects.equals(x.getId(), in.stageId())).findFirst()
                     .orElseThrow(() -> new IllegalArgumentException("That stage isn't on this school's roadmap"));
@@ -830,7 +877,11 @@ public class SchoolService {
     // ------------------------------------------------------------------ the school overview (instructors, director)
 
     private List<User> studentsOf(Long salon, Long classId) {
-        List<User> list = users.findBySalonIdAndRole(salon, Role.ROLE_STUDENT).stream().filter(User::isActive)
+        List<User> active = users.findBySalonIdAndRole(salon, Role.ROLE_STUDENT).stream().filter(User::isActive).toList();
+        Map<Long, StudentProgress> prog = active.isEmpty() ? Map.of() : progressRepo.findByStudentUserIdIn(
+                active.stream().map(User::getUserId).toList()).stream().collect(Collectors.toMap(StudentProgress::getStudentUserId, x -> x));
+        // Current students only: past students (completed or withdrawn) and those still waiting are listed on Students.
+        List<User> list = active.stream().filter(u -> EnrolmentService.statusOf(u, prog.get(u.getUserId())).current())
                 .sorted(Comparator.comparing(u -> Optional.ofNullable(u.getFullName()).orElse(""), String.CASE_INSENSITIVE_ORDER))
                 .toList();
         if (classId == null) return list;

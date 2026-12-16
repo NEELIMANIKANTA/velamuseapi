@@ -42,14 +42,18 @@ public class AuthServiceImpl implements AuthService {
     private final GoogleIdTokenVerifier googleIdTokenVerifier;
     private final com.vela.security.AppleIdTokenVerifier appleIdTokenVerifier;
     private final com.vela.security.AppleSignInService appleSignInService;
+    private final com.vela.school.EnrolmentService enrolments;
 
-    /** Roles anyone may pick when signing up. Managers and admins are created by an admin via POST /users. */
-    private static final Set<Role> SELF_SIGNUP_ROLES = Set.of(Role.ROLE_CLIENT, Role.ROLE_STYLIST, Role.ROLE_STUDENT);
+    /**
+     * Anyone may sign up as a client. Stylists, students, managers and admins are added by their business (Team,
+     * Students, or a school's registration link, which the school controls), never by choosing a role here.
+     */
+    private static final Set<Role> SELF_SIGNUP_ROLES = Set.of(Role.ROLE_CLIENT);
 
     private static void restrictToSelfSignupRoles(Set<Role> roles) {
         if (!SELF_SIGNUP_ROLES.containsAll(roles)) {
             throw new IllegalArgumentException(
-                    "Manager and admin accounts can only be created by an administrator");
+                    "Sign up as a client. Stylists and students are added by their salon or school.");
         }
     }
 
@@ -340,6 +344,9 @@ public class AuthServiceImpl implements AuthService {
 
         if (!user.hasRole(request.getTargetRole())) {
             throw new IllegalArgumentException("User does not hold the requested role: " + request.getTargetRole());
+        }
+        if (request.getTargetRole() == Role.ROLE_STUDENT && enrolments.statusOf(user).past()) {
+            throw new IllegalArgumentException("You're no longer a current student at your school");
         }
 
         user.setActiveRole(request.getTargetRole());

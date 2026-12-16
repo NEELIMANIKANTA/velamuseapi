@@ -79,6 +79,27 @@ public class PasswordResetService {
         return answer;
     }
 
+    /** Days a welcome (set your password) link works. */
+    public static final int WELCOME_DAYS = 7;
+
+    /**
+     * A link for a new account to choose its password (the reset page, opened as a welcome). Ends any earlier link.
+     * The school adding the person sends it by email or shares it; it works once, for {@link #WELCOME_DAYS} days.
+     */
+    @Transactional
+    public String welcomeLink(User u) {
+        for (PasswordResetToken old : tokens.findByUserIdAndUsedAtIsNull(u.getUserId())) {
+            old.setUsedAt(LocalDateTime.now());
+            tokens.save(old);
+        }
+        byte[] raw = new byte[32];
+        random.nextBytes(raw);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        tokens.save(PasswordResetToken.builder().userId(u.getUserId()).tokenHash(sha256(token))
+                .expiresAt(LocalDateTime.now().plusDays(WELCOME_DAYS)).build());
+        return billing.webAddress() + "/reset-password?welcome=1&token=" + token;
+    }
+
     /** Whether a link still works (for the reset page). */
     @Transactional(readOnly = true)
     public Map<String, Object> check(String token) {
