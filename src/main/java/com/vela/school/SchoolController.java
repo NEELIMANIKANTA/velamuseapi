@@ -92,8 +92,10 @@ public class SchoolController {
     @GetMapping("/students")
     public ResponseEntity<ApiResponse<Map<String, Object>>> students(@RequestParam(name = "salonId", required = false) Long salonId,
                                                                      @RequestParam(name = "status", required = false) String status,
-                                                                     @RequestParam(name = "q", required = false) String q) {
-        return ResponseEntity.ok(ApiResponse.ok(enrolments.list(salonId, status, q), "Students"));
+                                                                     @RequestParam(name = "q", required = false) String q,
+                                                                     @RequestParam(name = "mentor", required = false) String mentor,
+                                                                     @RequestParam(name = "classId", required = false) Long classId) {
+        return ResponseEntity.ok(ApiResponse.ok(enrolments.list(salonId, status, q, mentor, classId), "Students"));
     }
 
     @GetMapping("/students/{id}/enrolment")

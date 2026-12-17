@@ -36,6 +36,7 @@ public class UserServiceImpl implements UserService {
     private final com.vela.service.StorageService storageService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final com.vela.school.EnrolmentService enrolments;
+    private final com.vela.school.MentorAssignService mentorAssign;
 
     @jakarta.annotation.PostConstruct
     public void ensureAvatarColumnIsLongText() {
@@ -173,6 +174,7 @@ public class UserServiceImpl implements UserService {
     public UserResponse updateUser(Long userId, UserUpdateRequest request) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found with ID: " + userId));
+        Set<Long> taughtBefore = mentorAssign.teachingAt(user);
 
         if (request.getFullName() != null && !request.getFullName().isBlank()) {
             user.setFullName(request.getFullName().trim());
@@ -240,6 +242,7 @@ public class UserServiceImpl implements UserService {
         }
 
         User updated = userRepository.save(user);
+        mentorAssign.afterChange(updated, taughtBefore);
         log.info("Updated user ID: {} with roles: {}", updated.getUserId(), updated.getRoles());
         return UserResponse.fromEntity(updated);
     }
@@ -250,8 +253,10 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found with ID: " + userId));
         // Soft delete for safety
+        Set<Long> taughtBefore = mentorAssign.teachingAt(user);
         user.setActive(false);
         userRepository.save(user);
+        mentorAssign.afterChange(user, taughtBefore);
         enrolments.onAccountSwitched(user);
         log.info("Soft-deleted (deactivated) user ID: {}", userId);
     }
@@ -261,8 +266,10 @@ public class UserServiceImpl implements UserService {
     public UserResponse toggleUserStatus(Long userId) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found with ID: " + userId));
+        Set<Long> taughtBefore = mentorAssign.teachingAt(user);
         user.setActive(!user.isActive());
         User saved = userRepository.save(user);
+        mentorAssign.afterChange(saved, taughtBefore);
         // A student's account going off or on also moves them to Withdrawn or back to Active.
         enrolments.onAccountSwitched(saved);
         log.info("Toggled active status for user ID: {} to {}", userId, saved.isActive());

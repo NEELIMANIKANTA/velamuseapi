@@ -14,4 +14,11 @@ public interface StudentClassMemberRepository extends JpaRepository<StudentClass
 
     @Transactional
     void deleteByClassId(Long classId);
+
+    List<StudentClassMember> findByStudentUserIdIn(Collection<Long> studentUserIds);
+
+    boolean existsByClassIdAndStudentUserId(Long classId, Long studentUserId);
+
+    @Transactional
+    long deleteByClassIdAndStudentUserId(Long classId, Long studentUserId);
 }

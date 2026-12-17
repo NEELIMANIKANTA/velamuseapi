@@ -54,6 +54,7 @@ public class AccountService {
     private final ConsultationRecordRepository consultations;
     private final LeaveRequestRepository leaves;
     private final StudentMentorRepository mentors;
+    private final com.vela.school.MentorAssignService mentorAssign;
     private final PracticeSubmissionRepository practice;
     private final LessonAssignmentRepository assignments;
     private final VideoAssetRepository videos;
@@ -371,6 +372,7 @@ public class AccountService {
         // Staff / student records that are only the person's own.
         leaves.deleteAll(leaves.findByUserIdOrderByStartDateDesc(userId));
         mentors.findById(userId).ifPresent(mentors::delete);
+        users.findById(userId).ifPresent(mentorAssign::beforeDelete);
         mentors.deleteAll(mentors.findByMentorUserId(userId));
         for (PracticeSubmission s : practice.findByStudentUserIdOrderByCreatedAtDesc(userId)) {
             String videoId = s.getVideoId();

@@ -47,6 +47,8 @@ public class EnrolmentService {
     private final SchoolSettingsRepository settingsRepo;
     private final AttendanceEntryRepository entries;
     private final StudentMentorRepository mentors;
+    private final com.vela.academy.StudentClassRepository classRepo;
+    private final com.vela.academy.StudentClassMemberRepository classMembers;
     private final AccessRules access;
     private final ServiceCounter counter;
     private final Notifier notifier;
@@ -158,6 +160,15 @@ public class EnrolmentService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> list(Long salonId, String status, String q) {
+        return list(salonId, status, q, null, null);
+    }
+
+    /**
+     * @param mentor  an instructor's user id, NONE (no instructor, or one who left) or LEFT (their instructor left)
+     * @param classId only students in this class
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> list(Long salonId, String status, String q, String mentor, Long classId) {
         UserPrincipal p = viewer();
         Long salon = schoolOf(p, salonId);
         Set<EnrolmentStatus> want = group(status);
@@ -177,7 +188,29 @@ public class EnrolmentService {
         Map<Long, String> mentorName = new HashMap<>();
         Set<Long> mentorIds = new HashSet<>(mentorOf.values());
         mentorIds.remove(null);
-        if (!mentorIds.isEmpty()) users.findAllById(mentorIds).forEach(m -> mentorName.put(m.getUserId(), m.getFullName()));
+        Set<Long> teaching = new HashSet<>();
+        if (!mentorIds.isEmpty()) users.findAllById(mentorIds).forEach(m -> {
+            mentorName.put(m.getUserId(), m.getFullName());
+            if (MentorAssignService.teaches(m, salon)) teaching.add(m.getUserId());
+        });
+        String mentorWant = mentor == null || mentor.isBlank() ? null : mentor.trim().toUpperCase(Locale.ROOT);
+        Long mentorWantId = null;
+        if (mentorWant != null && !mentorWant.equals("NONE") && !mentorWant.equals("LEFT")) {
+            try {
+                mentorWantId = Long.valueOf(mentorWant);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Filter by an instructor, NONE or LEFT");
+            }
+        }
+        Map<Long, String> className = new HashMap<>();
+        classRepo.findBySalonIdOrderByNameAsc(salon).forEach(c -> className.put(c.getId(), c.getName()));
+        Map<Long, List<Long>> classesOf = new HashMap<>();
+        if (!ids.isEmpty()) {
+            for (var cm : classMembers.findByStudentUserIdIn(ids)) {
+                if (className.containsKey(cm.getClassId())) classesOf.computeIfAbsent(cm.getStudentUserId(), k -> new ArrayList<>()).add(cm.getClassId());
+            }
+        }
+        int needsMentor = 0, mentorLeft = 0;
 
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (EnrolmentStatus st : EnrolmentStatus.values()) counts.put(st.name(), 0);
@@ -186,7 +219,17 @@ public class EnrolmentService {
             StudentProgress sp = prog.get(u.getUserId());
             EnrolmentStatus st = statusOf(u, sp);
             counts.merge(st.name(), 1, Integer::sum);
+            Long mid0 = mentorOf.get(u.getUserId());
+            boolean left = mid0 != null && !teaching.contains(mid0);
+            boolean current = st == EnrolmentStatus.ACTIVE || st == EnrolmentStatus.ON_HOLD;
+            if (current && (mid0 == null || left)) needsMentor++;
+            if (current && left) mentorLeft++;
             if (!want.contains(st)) continue;
+            if (mentorWantId != null && !Objects.equals(mid0, mentorWantId)) continue;
+            if ("NONE".equals(mentorWant) && mid0 != null && !left) continue;
+            if ("LEFT".equals(mentorWant) && !left) continue;
+            List<Long> myClasses = classesOf.getOrDefault(u.getUserId(), List.of());
+            if (classId != null && !myClasses.contains(classId)) continue;
             String programme = sp == null ? null : sp.getProgramme();
             if (!needle.isEmpty()) {
                 String hay = String.join(" ", Objects.toString(u.getFullName(), ""), Objects.toString(u.getEmail(), ""),
@@ -208,7 +251,11 @@ public class EnrolmentService {
             r.put("statusSince", sp == null ? null : sp.getStatusSince());
             r.put("statusReason", sp == null ? null : sp.getStatusReason());
             Long mid = mentorOf.get(u.getUserId());
+            r.put("mentorUserId", mid);
             r.put("mentorName", mid == null ? null : mentorName.get(mid));
+            r.put("mentorLeft", left);
+            r.put("classIds", myClasses);
+            r.put("classes", myClasses.stream().map(className::get).sorted(String.CASE_INSENSITIVE_ORDER).toList());
             r.put("doneHours", Math.round(h.totalMin() / 6.0) / 10.0);
             r.put("requiredHours", h.requiredHours());
             r.put("percent", h.requiredHours() == 0 ? 100 : Math.min(100, (int) Math.floor(h.totalMin() * 100.0 / (h.requiredHours() * 60))));
@@ -225,6 +272,10 @@ public class EnrolmentService {
         m.put("counts", counts);
         m.put("students", rows);
         m.put("canChange", canChange(p));
+        m.put("needsMentor", needsMentor);
+        m.put("mentorLeft", mentorLeft);
+        m.put("canAssignMentors", AccessRules.isAdmin(p) || AccessRules.can(p, Permission.MENTORS_ASSIGN));
+        m.put("canAssignClasses", AccessRules.isAdmin(p) || AccessRules.can(p, Permission.LESSONS_MANAGE));
         return m;
     }
 
