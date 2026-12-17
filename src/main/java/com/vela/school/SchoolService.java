@@ -64,6 +64,7 @@ public class SchoolService {
     private final StudentClassMemberRepository members;
     private final PracticeActivityRepository activities;
     private final ServiceLogRepository serviceLogs;
+    private final com.vela.service.AuditLogService audit;
 
     // ------------------------------------------------------------------ access
 
@@ -851,6 +852,8 @@ public class SchoolService {
         User u = studentFor(p, studentId);
         Long salon = salonOf(u);
         StudentProgress sp = progressRepo.findById(u.getUserId()).orElseGet(() -> StudentProgress.builder().studentUserId(u.getUserId()).build());
+        record Before(LocalDate startDate, int transfer, String programme, Long stage) {}
+        Before before = new Before(sp.getStartDate(), sp.getTransferMinutes(), sp.getProgramme(), sp.getStageId());
         sp.setSalonId(salon);
         LocalDate today = counter.today(salon);
         if (in.startDate() != null) {
@@ -875,6 +878,23 @@ public class SchoolService {
             sp.setStageSince(today);
             sp.setStageSetByName(p.getFullName());
             notifier.inbox(u.getUserId(), "ROADMAP", "You moved to " + st.getName(), p.getFullName() + " moved you on your learning roadmap.", "hours");
+        }
+        List<String> said = new ArrayList<>();
+        if (!Objects.equals(before.startDate(), sp.getStartDate())) said.add("Start date " + (sp.getStartDate() == null ? "cleared" : "set to " + sp.getStartDate()));
+        if (before.transfer() != sp.getTransferMinutes()) said.add("Transfer hours set to " + Math.round(sp.getTransferMinutes() / 6.0) / 10.0);
+        if (!Objects.equals(before.programme(), sp.getProgramme())) said.add(EnrolmentService.programmeWord(settings(salon)) + " " + (sp.getProgramme() == null ? "cleared" : "set to " + sp.getProgramme()));
+        if (!Objects.equals(before.stage(), sp.getStageId())) {
+            Long sid = sp.getStageId();
+            said.add("Roadmap stage set to " + stages(salon).stream().filter(x -> Objects.equals(x.getId(), sid)).map(RoadmapStage::getName).findFirst().orElse("another stage"));
+        }
+        if (!said.isEmpty()) {
+            try {
+                audit.log(com.vela.entity.AuditOperationType.UPDATE, com.vela.entity.AuditCategory.USER_MANAGEMENT, "STUDENT_PROGRESS",
+                        String.join(". ", said), p.getUserId(), p.getEmail(), p.getFullName(), p.getActiveRole() == null ? null : p.getActiveRole().name(),
+                        "User", String.valueOf(u.getUserId()), u.getFullName(), null, null, true);
+            } catch (RuntimeException ignored) {
+                // The change is saved either way.
+            }
         }
         sp.setUpdatedAt(Instant.now());
         progressRepo.save(sp);

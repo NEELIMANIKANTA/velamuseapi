@@ -24,6 +24,8 @@ public class SchoolController {
     private final SchoolService school;
     private final ExportLinkSigner signer;
     private final EnrolmentService enrolments;
+    private final StudentProfileService profiles;
+    private final ExportFiles files;
 
     // ---- the school's rules and roadmap
 
@@ -94,8 +96,54 @@ public class SchoolController {
                                                                      @RequestParam(name = "status", required = false) String status,
                                                                      @RequestParam(name = "q", required = false) String q,
                                                                      @RequestParam(name = "mentor", required = false) String mentor,
-                                                                     @RequestParam(name = "classId", required = false) Long classId) {
-        return ResponseEntity.ok(ApiResponse.ok(enrolments.list(salonId, status, q, mentor, classId), "Students"));
+                                                                     @RequestParam(name = "classId", required = false) Long classId,
+                                                                     @RequestParam(name = "programme", required = false) String programme,
+                                                                     @RequestParam(name = "startMonth", required = false) String startMonth) {
+        return ResponseEntity.ok(ApiResponse.ok(enrolments.list(salonId, new EnrolmentService.Filter(status, q, mentor, classId, programme, startMonth)), "Students"));
+    }
+
+    static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+    /** The Students list, as shown (tab, search and filters), as an Excel file. */
+    @GetMapping("/students/export")
+    public ResponseEntity<byte[]> exportStudents(@RequestParam(name = "salonId", required = false) Long salonId,
+                                                 @RequestParam(name = "status", required = false) String status,
+                                                 @RequestParam(name = "q", required = false) String q,
+                                                 @RequestParam(name = "mentor", required = false) String mentor,
+                                                 @RequestParam(name = "classId", required = false) Long classId,
+                                                 @RequestParam(name = "programme", required = false) String programme,
+                                                 @RequestParam(name = "startMonth", required = false) String startMonth) {
+        byte[] body = enrolments.exportXlsx(salonId, new EnrolmentService.Filter(status, q, mentor, classId, programme, startMonth));
+        return file(body, "vela-students-" + LocalDate.now() + ".xlsx", XLSX);
+    }
+
+    /** The phone app's version: the file is made now and kept for ten minutes behind a link the browser opens. */
+    @PostMapping("/students/export/link")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> exportStudentsLink(@RequestParam(name = "salonId", required = false) Long salonId,
+                                                                               @RequestParam(name = "status", required = false) String status,
+                                                                               @RequestParam(name = "q", required = false) String q,
+                                                                               @RequestParam(name = "mentor", required = false) String mentor,
+                                                                               @RequestParam(name = "classId", required = false) Long classId,
+                                                                               @RequestParam(name = "programme", required = false) String programme,
+                                                                               @RequestParam(name = "startMonth", required = false) String startMonth) {
+        byte[] body = enrolments.exportXlsx(salonId, new EnrolmentService.Filter(status, q, mentor, classId, programme, startMonth));
+        String token = files.keep(body, "vela-students-" + LocalDate.now() + ".xlsx", XLSX);
+        return ResponseEntity.ok(ApiResponse.ok(Map.of("url", "/public/school-export/file/" + token,
+                "expiresInMinutes", ExportFiles.VALID_SECONDS / 60), "Download link"));
+    }
+
+    static ResponseEntity<byte[]> file(byte[] body, String name, String type) {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + name + "\"")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .contentType(MediaType.parseMediaType(type))
+                .body(body);
+    }
+
+    /** Everything about one student on one page. */
+    @GetMapping("/students/{id}/profile")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> profile(@PathVariable("id") Long id) {
+        return ResponseEntity.ok(ApiResponse.ok(profiles.profile(id), "Student"));
     }
 
     @GetMapping("/students/{id}/enrolment")

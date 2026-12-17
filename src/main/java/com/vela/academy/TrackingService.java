@@ -55,6 +55,7 @@ public class TrackingService {
     private final ServiceCounter counter;
     private final ConsultationRecordRepository consultations;
     private final PermissionResolver permissions;
+    private final org.springframework.beans.factory.ObjectProvider<com.vela.school.EnrolmentService> enrolments;
 
     // ------------------------------------------------------------------ access
 
@@ -667,6 +668,7 @@ public class TrackingService {
         m.put("work", work);
         m.put("services", services);
         m.put("attention", attention);
+        m.put("enrolment", enrolments.getObject().tiles(salon));
         m.put("students", rows);
         m.put("instructors", instructorActivity(salon, since, all));
         m.put("activityDays", 30);

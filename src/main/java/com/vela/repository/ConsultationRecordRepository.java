@@ -24,5 +24,8 @@ public interface ConsultationRecordRepository extends JpaRepository<Consultation
 
     List<ConsultationRecord> findBySignedAtAfter(java.time.LocalDateTime from);
 
+    /** Consultations a person started or did (a student's own work). */
+    List<ConsultationRecord> findTop200ByCreatedByUserIdOrStylistIdOrderByCreatedAtDesc(Long createdByUserId, Long stylistId);
+
     long countByCreatedByUserIdAndCreatedAtGreaterThanEqual(Long createdByUserId, java.time.LocalDateTime from);
 }

@@ -17,6 +17,19 @@ public class PublicExportController {
 
     private final SchoolService school;
     private final ExportLinkSigner signer;
+    private final ExportFiles files;
+
+    /** A finished file from POST /school/students/export/link. */
+    @GetMapping("/file/{token}")
+    public ResponseEntity<byte[]> file(@PathVariable("token") String token) {
+        ExportFiles.File f = files.get(token);
+        if (f == null) {
+            return ResponseEntity.status(HttpStatus.GONE).header("Cache-Control", "no-store")
+                    .contentType(new org.springframework.http.MediaType("text", "plain", StandardCharsets.UTF_8))
+                    .body("This download link has expired. Go back to the app and tap Export again.".getBytes(StandardCharsets.UTF_8));
+        }
+        return SchoolController.file(f.bytes(), f.name(), f.contentType());
+    }
 
     @GetMapping("/{kind}")
     public ResponseEntity<byte[]> export(@PathVariable("kind") String kind,

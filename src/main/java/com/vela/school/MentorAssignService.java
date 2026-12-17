@@ -45,6 +45,7 @@ public class MentorAssignService {
     private final AccessRules access;
     private final PermissionResolver permissions;
     private final Notifier notifier;
+    private final com.vela.service.AuditLogService audit;
 
     // ------------------------------------------------------------------ who may
 
@@ -174,8 +175,10 @@ public class MentorAssignService {
 
         int mentorChanged = 0, joined = 0, leftClass = 0;
         List<User> newlyMine = new ArrayList<>();
+        String w0 = students.isEmpty() ? "instructor" : word(students.get(0).getSalon());
         for (User s : students) {
             Long sid = s.getUserId();
+            List<String> changed = new ArrayList<>();
             if (setMentor) {
                 StudentMentor sm = mentors.findById(sid).orElse(null);
                 if (sm == null || !Objects.equals(sm.getMentorUserId(), mentor.getUserId())) {
@@ -186,18 +189,29 @@ public class MentorAssignService {
                     mentors.save(sm);
                     mentorChanged++;
                     newlyMine.add(s);
+                    changed.add(cap(w0) + " set to " + mentor.getFullName());
                 }
             } else if (clear && mentors.existsById(sid)) {
                 mentors.deleteById(sid);
                 mentorChanged++;
+                changed.add(cap(w0) + " removed");
             }
+            List<Long> joinedNow = new ArrayList<>(), leftNow = new ArrayList<>();
             for (Long cid : add) {
                 if (!members.existsByClassIdAndStudentUserId(cid, sid)) {
                     members.save(StudentClassMember.builder().classId(cid).studentUserId(sid).build());
                     joined++;
+                    joinedNow.add(cid);
                 }
             }
-            for (Long cid : remove) leftClass += (int) members.deleteByClassIdAndStudentUserId(cid, sid);
+            for (Long cid : remove) {
+                long n = members.deleteByClassIdAndStudentUserId(cid, sid);
+                leftClass += (int) n;
+                if (n > 0) leftNow.add(cid);
+            }
+            if (!joinedNow.isEmpty()) changed.add("Added to " + names(joinedNow, cls));
+            if (!leftNow.isEmpty()) changed.add("Taken out of " + names(leftNow, cls));
+            if (!changed.isEmpty()) record(p, s, String.join(". ", changed));
         }
 
         String w = students.isEmpty() ? "instructor" : word(students.get(0).getSalon());
@@ -226,6 +240,21 @@ public class MentorAssignService {
         out.put("left", leftClass);
         out.put("message", String.join(". ", said) + ".");
         return out;
+    }
+
+    /** A line in the student's change log (their page shows it). */
+    private void record(UserPrincipal p, User s, String what) {
+        try {
+            audit.log(com.vela.entity.AuditOperationType.UPDATE, com.vela.entity.AuditCategory.USER_MANAGEMENT, "STUDENT_ASSIGNED", what,
+                    p.getUserId(), p.getEmail(), p.getFullName(), p.getActiveRole() == null ? null : p.getActiveRole().name(),
+                    "User", String.valueOf(s.getUserId()), s.getFullName(), null, null, true);
+        } catch (RuntimeException ignored) {
+            // The change itself is saved; a missing log line must not undo it.
+        }
+    }
+
+    private static String cap(String w) {
+        return w.isEmpty() ? w : Character.toUpperCase(w.charAt(0)) + w.substring(1);
     }
 
     // ------------------------------------------------------------------ move all of one instructor's students

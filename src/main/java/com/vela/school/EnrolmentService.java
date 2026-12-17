@@ -53,6 +53,8 @@ public class EnrolmentService {
     private final ServiceCounter counter;
     private final Notifier notifier;
     private final SchoolService school;
+    private final JoinRequestRepository joinRequests;
+    private final com.vela.repository.SalonRepository salons;
 
     // ------------------------------------------------------------------ reading
 
@@ -158,21 +160,50 @@ public class EnrolmentService {
         }
     }
 
-    @Transactional(readOnly = true)
-    public Map<String, Object> list(Long salonId, String status, String q) {
-        return list(salonId, status, q, null, null);
+    /**
+     * What the Students list shows.
+     *
+     * @param status     a tab: CURRENT, PAST, ALL or one status
+     * @param mentor     an instructor's user id, NONE (no instructor, or one who left) or LEFT (their instructor left)
+     * @param classId    only students in this class
+     * @param programme  only this programme (any case), or NONE for students without one
+     * @param startMonth only students who started that month (2026-09), or NONE for those without a start date
+     */
+    public record Filter(String status, String q, String mentor, Long classId, String programme, String startMonth) {
+        public Filter(String status, String q) {
+            this(status, q, null, null, null, null);
+        }
     }
 
-    /**
-     * @param mentor  an instructor's user id, NONE (no instructor, or one who left) or LEFT (their instructor left)
-     * @param classId only students in this class
-     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> list(Long salonId, String status, String q) {
+        return list(salonId, new Filter(status, q));
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> list(Long salonId, String status, String q, String mentor, Long classId) {
+        return list(salonId, new Filter(status, q, mentor, classId, null, null));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> list(Long salonId, Filter f) {
         UserPrincipal p = viewer();
         Long salon = schoolOf(p, salonId);
-        Set<EnrolmentStatus> want = group(status);
+        Set<EnrolmentStatus> want = group(f.status());
+        String q = f.q(), mentor = f.mentor();
+        Long classId = f.classId();
         String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        String programmeWant = f.programme() == null || f.programme().isBlank() ? null : f.programme().trim().replaceAll("\\s+", " ");
+        String monthWant = f.startMonth() == null || f.startMonth().isBlank() ? null : f.startMonth().trim().toUpperCase(Locale.ROOT);
+        java.time.YearMonth month = null;
+        if (monthWant != null && !monthWant.equals("NONE")) {
+            try {
+                month = java.time.YearMonth.parse(monthWant);
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new IllegalArgumentException("Give the start month as 2026-09, or NONE");
+            }
+        }
+        Set<String> programmes = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         SchoolSettings s = settings(salon);
         LocalDate today = counter.today(salon);
 
@@ -219,6 +250,7 @@ public class EnrolmentService {
             StudentProgress sp = prog.get(u.getUserId());
             EnrolmentStatus st = statusOf(u, sp);
             counts.merge(st.name(), 1, Integer::sum);
+            if (sp != null && sp.getProgramme() != null && !sp.getProgramme().isBlank()) programmes.add(sp.getProgramme().trim());
             Long mid0 = mentorOf.get(u.getUserId());
             boolean left = mid0 != null && !teaching.contains(mid0);
             boolean current = st == EnrolmentStatus.ACTIVE || st == EnrolmentStatus.ON_HOLD;
@@ -231,6 +263,12 @@ public class EnrolmentService {
             List<Long> myClasses = classesOf.getOrDefault(u.getUserId(), List.of());
             if (classId != null && !myClasses.contains(classId)) continue;
             String programme = sp == null ? null : sp.getProgramme();
+            if (programmeWant != null) {
+                if (programmeWant.equalsIgnoreCase("NONE") ? programme != null && !programme.isBlank() : !programmeWant.equalsIgnoreCase(Objects.toString(programme, "").trim())) continue;
+            }
+            LocalDate started = sp == null ? null : sp.getStartDate();
+            if ("NONE".equals(monthWant) && started != null) continue;
+            if (month != null && (started == null || !java.time.YearMonth.from(started).equals(month))) continue;
             if (!needle.isEmpty()) {
                 String hay = String.join(" ", Objects.toString(u.getFullName(), ""), Objects.toString(u.getEmail(), ""),
                         Objects.toString(u.getPhone(), ""), Objects.toString(programme, "")).toLowerCase(Locale.ROOT);
@@ -259,6 +297,7 @@ public class EnrolmentService {
             r.put("doneHours", Math.round(h.totalMin() / 6.0) / 10.0);
             r.put("requiredHours", h.requiredHours());
             r.put("percent", h.requiredHours() == 0 ? 100 : Math.min(100, (int) Math.floor(h.totalMin() * 100.0 / (h.requiredHours() * 60))));
+            r.put("projected", st == EnrolmentStatus.ACTIVE ? h.projected() : null);
             rows.add(r);
         }
         rows.sort(Comparator.comparing(r -> Objects.toString(r.get("fullName"), ""), String.CASE_INSENSITIVE_ORDER));
@@ -276,6 +315,106 @@ public class EnrolmentService {
         m.put("mentorLeft", mentorLeft);
         m.put("canAssignMentors", AccessRules.isAdmin(p) || AccessRules.can(p, Permission.MENTORS_ASSIGN));
         m.put("canAssignClasses", AccessRules.isAdmin(p) || AccessRules.can(p, Permission.LESSONS_MANAGE));
+        m.put("programmes", List.copyOf(programmes));
+        m.put("signupsWaiting", canChange(p) ? joinRequests.countBySalonIdAndStatus(salon, JoinRequest.Status.PENDING) : 0);
+        return m;
+    }
+
+    /** The Students list as an Excel file, with the same tab, search and filters. */
+    @Transactional(readOnly = true)
+    public byte[] exportXlsx(Long salonId, Filter f) {
+        Map<String, Object> d = list(salonId, f);
+        String word = Objects.toString(d.get("programmeWord"), DEFAULT_PROGRAMME_WORD);
+        String mentorWord = mentorWord(salonOrNull(d));
+        List<List<Object>> out = new ArrayList<>();
+        out.add(List.of("Student", "Email", "Phone", "Status", "Status reason", word, "Started", "Finished", "Status since",
+                mentorWord, "Classes", "Hours done", "Hours required", "% done", "Expected to finish"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) d.get("students");
+        for (Map<String, Object> r : rows) {
+            List<Object> row = new ArrayList<>();
+            row.add(r.get("fullName"));
+            row.add(r.get("email"));
+            row.add(r.get("phone"));
+            row.add(r.get("label"));
+            row.add(Objects.equals(r.get("status"), "ACTIVE") ? null : r.get("statusReason"));
+            row.add(r.get("programme"));
+            row.add(r.get("startDate"));
+            row.add(r.get("finishedOn"));
+            row.add(r.get("statusSince"));
+            row.add(r.get("mentorName") == null ? null : r.get("mentorName") + (Boolean.TRUE.equals(r.get("mentorLeft")) ? " (left)" : ""));
+            @SuppressWarnings("unchecked")
+            List<String> cls = (List<String>) r.get("classes");
+            row.add(String.join(", ", cls));
+            row.add(r.get("doneHours"));
+            row.add(r.get("requiredHours"));
+            row.add(r.get("percent"));
+            row.add(r.get("projected"));
+            out.add(row);
+        }
+        return com.vela.importer.XlsxWriter.write("Students", out);
+    }
+
+    private static Long salonOrNull(Map<String, Object> d) {
+        return d.get("salonId") instanceof Long l ? l : null;
+    }
+
+    /** Instructor at a school, Mentor at a salon. */
+    private String mentorWord(Long salon) {
+        return salon != null && salons.findById(salon).map(com.vela.roles.StandardRoles::isSchool).orElse(true) ? "Instructor" : "Mentor";
+    }
+
+    // ------------------------------------------------------------------ School dashboard tiles
+
+    /**
+     * Who is new, waiting, nearly done and done: for the School dashboard. The caller has already checked that
+     * the person may see this school's dashboard.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> tiles(Long salon) {
+        SchoolSettings s = settings(salon);
+        LocalDate today = counter.today(salon);
+        java.time.YearMonth thisMonth = java.time.YearMonth.from(today);
+        List<User> all = users.findBySalonIdAndRole(salon, Role.ROLE_STUDENT).stream().filter(u -> !placeholder(u)).toList();
+        Set<Long> ids = all.stream().map(User::getUserId).collect(Collectors.toSet());
+        Map<Long, StudentProgress> prog = ids.isEmpty() ? Map.of()
+                : progressRepo.findByStudentUserIdIn(ids).stream().collect(Collectors.toMap(StudentProgress::getStudentUserId, x -> x));
+        Map<Long, List<AttendanceEntry>> att = ids.isEmpty() ? Map.of()
+                : entries.findByStudentUserIdIn(ids).stream().collect(Collectors.groupingBy(AttendanceEntry::getStudentUserId));
+        int newThisMonth = 0, completedThisYear = 0, waiting = 0;
+        List<Map<String, Object>> soon = new ArrayList<>();
+        for (User u : all) {
+            StudentProgress sp = prog.get(u.getUserId());
+            EnrolmentStatus st = statusOf(u, sp);
+            if (st == EnrolmentStatus.WAITING) waiting++;
+            // By start date only, so the tile matches the Students list it opens (filtered by start month).
+            LocalDate started = sp == null ? null : sp.getStartDate();
+            if (st != EnrolmentStatus.WAITING && started != null && java.time.YearMonth.from(started).equals(thisMonth)) newThisMonth++;
+            if (st == EnrolmentStatus.COMPLETED && sp != null && sp.getFinishedOn() != null && sp.getFinishedOn().getYear() == today.getYear()) {
+                completedThisYear++;
+            }
+            if (st == EnrolmentStatus.ACTIVE) {
+                SchoolService.Hours h = SchoolService.hoursOf(s, sp, att.getOrDefault(u.getUserId(), List.of()), today);
+                // Done with their hours (no date left) or expected to finish within 30 days.
+                if (h.projected() == null || !h.projected().isAfter(today.plusDays(30))) {
+                    Map<String, Object> r = new LinkedHashMap<>();
+                    r.put("userId", u.getUserId());
+                    r.put("fullName", u.getFullName());
+                    r.put("projected", h.projected());
+                    r.put("percent", h.requiredHours() == 0 ? 100 : Math.min(100, (int) Math.floor(h.totalMin() * 100.0 / (h.requiredHours() * 60))));
+                    soon.add(r);
+                }
+            }
+        }
+        soon.sort(Comparator.comparing((Map<String, Object> r) -> (LocalDate) r.get("projected"), Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparing(r -> Objects.toString(r.get("fullName"), ""), String.CASE_INSENSITIVE_ORDER));
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("newThisMonth", newThisMonth);
+        m.put("waitingApproval", waiting + joinRequests.countBySalonIdAndStatus(salon, JoinRequest.Status.PENDING));
+        m.put("finishingSoon", soon.size());
+        m.put("finishingSoonList", soon.stream().limit(8).toList());
+        m.put("completedThisYear", completedThisYear);
+        m.put("finishWord", finishWord(s));
         return m;
     }
 
@@ -310,6 +449,12 @@ public class EnrolmentService {
         m.put("history", events.findByStudentUserIdOrderByAtDescIdDesc(u.getUserId()).stream().map(e -> eventJson(e, s)).toList());
         m.put("canChange", canChange(p));
         return m;
+    }
+
+    /** The student, if the person signed in may see them (the same rules as the Students list). */
+    @Transactional(readOnly = true)
+    public User visibleStudent(Long studentId) {
+        return studentFor(viewer(), studentId);
     }
 
     // ------------------------------------------------------------------ changing the status
