@@ -66,6 +66,7 @@ public class SchoolService {
     private final ServiceLogRepository serviceLogs;
     private final com.vela.service.AuditLogService audit;
     private final MembershipService memberships;
+    private final com.vela.placement.PlacementService placementsSvc;
 
     // ------------------------------------------------------------------ access
 
@@ -419,6 +420,8 @@ public class SchoolService {
         m.put("addedByName", e.getAddedByName());
         m.put("confirmedByName", e.getConfirmedByName());
         m.put("rejectReason", e.getRejectReason());
+        m.put("placementId", e.getPlacementId());
+        m.put("placeName", e.getPlaceName());
         boolean own = viewer != null && Objects.equals(viewer.getUserId(), e.getStudentUserId());
         m.put("canDelete", own && (e.getStatus() == AttendanceEntry.Status.PENDING || e.getStatus() == AttendanceEntry.Status.OPEN)
                 && e.getSource() != AttendanceEntry.Source.STAFF);
@@ -543,6 +546,12 @@ public class SchoolService {
         m.put("suggestions", gaps(salon, serviceLogs.findByStudentUserIdOrderByPerformedOnDescIdDesc(u.getUserId()).stream()
                 .filter(l -> EnrolmentService.atSchool(l.getSalonId(), salon, u)).toList(), h.projected(), today));
         m.put("nowAt", elsewhere ? memberships.currentSchoolName(u) : null);
+        List<Map<String, Object>> placed = placementsSvc.forStudent(u.getUserId(), salon);
+        boolean roomToday = usedToday < s.getMaxHoursPerDay() * 60;
+        for (Map<String, Object> x : placed) {
+            x.put("canClockIn", !staff && !elsewhere && attending && open == null && roomToday && Boolean.TRUE.equals(x.get("today")));
+        }
+        m.put("placements", placed);
         m.put("entries", list.stream().limit(60).map(e -> entryJson(e, viewer)).toList());
         Map<String, Object> pr = new LinkedHashMap<>();
         pr.put("startDate", prog == null ? null : prog.getStartDate());
@@ -585,10 +594,19 @@ public class SchoolService {
 
     @Transactional
     public Map<String, Object> clockIn() {
+        return clockIn(null);
+    }
+
+    /** Clocks in at school, or (with a placement) at the partner salon: those hours count here, marked with the salon. */
+    @Transactional
+    public Map<String, Object> clockIn(Long placementId) {
         UserPrincipal p = attendingStudent();
         Long salon = p.getSalonId();
         SchoolSettings s = settings(salon);
-        if (s.getCountBy() != SchoolSettings.CountBy.CLOCK) throw new IllegalArgumentException("Your school counts hours by the class schedule. Tap I'm here instead.");
+        com.vela.placement.Placement pl = placementId == null ? null
+                : placementsSvc.studentPlacement(p.getUserId(), placementId, counter.today(salon), true);
+        if (pl != null && !Objects.equals(pl.getSchoolId(), salon)) throw new IllegalArgumentException("This placement is from another school");
+        if (pl == null && s.getCountBy() != SchoolSettings.CountBy.CLOCK) throw new IllegalArgumentException("Your school counts hours by the class schedule. Tap I'm here instead.");
         if (entries.findFirstByStudentUserIdAndStatus(p.getUserId(), AttendanceEntry.Status.OPEN).isPresent()) {
             throw new IllegalArgumentException("You're already clocked in");
         }
@@ -598,7 +616,8 @@ public class SchoolService {
         }
         entries.save(AttendanceEntry.builder().salonId(salon).studentUserId(p.getUserId()).studentName(p.getFullName())
                 .day(now.toLocalDate()).startAt(now).minutes(0).source(AttendanceEntry.Source.CLOCK).status(AttendanceEntry.Status.OPEN)
-                .addedByUserId(p.getUserId()).addedByName(p.getFullName()).createdAt(Instant.now()).build());
+                .addedByUserId(p.getUserId()).addedByName(p.getFullName()).createdAt(Instant.now())
+                .placementId(pl == null ? null : pl.getId()).placeName(pl == null ? null : placementsSvc.salonName(pl)).build());
         return me();
     }
 
@@ -635,7 +654,8 @@ public class SchoolService {
                 .orElseThrow(() -> new IllegalArgumentException("You're not clocked in"));
         boolean kept = close(e, now(e.getSalonId()), settings(e.getSalonId()), false);
         Map<String, Object> m = me();
-        m.put("message", kept ? "Clocked out. Your instructor confirms the hours." : "Less than a minute, so nothing was recorded.");
+        m.put("message", !kept ? "Less than a minute, so nothing was recorded."
+                : e.getPlaceName() != null ? "Clocked out. " + e.getPlaceName() + " confirms the hours." : "Clocked out. Your instructor confirms the hours.");
         return m;
     }
 
@@ -777,12 +797,20 @@ public class SchoolService {
     public List<Map<String, Object>> pending(Long salonId) {
         UserPrincipal p = confirmer();
         Long salon = salonOf(p, salonId);
+        // hours at a partner salon are confirmed by the salon, not here
         return scope.filter(p, salon, entries.findBySalonIdAndStatusInOrderByDayAscIdAsc(salon,
                         List.of(AttendanceEntry.Status.PENDING, AttendanceEntry.Status.OPEN)), AttendanceEntry::getStudentUserId)
-                .stream().map(e -> entryJson(e, p)).toList();
+                .stream().filter(e -> e.getPlacementId() == null).map(e -> entryJson(e, p)).toList();
+    }
+
+    private static void notPlacement(AttendanceEntry e) {
+        if (e.getPlacementId() != null && e.getStatus() == AttendanceEntry.Status.PENDING) {
+            throw new IllegalArgumentException(e.getPlaceName() + " confirms the hours worked there");
+        }
     }
 
     private void confirmOne(AttendanceEntry e, UserPrincipal p) {
+        notPlacement(e);
         if (e.getStatus() == AttendanceEntry.Status.OPEN) throw new IllegalArgumentException(e.getStudentName() + " is still clocked in");
         if (e.getStatus() == AttendanceEntry.Status.CONFIRMED) return;
         e.setStatus(AttendanceEntry.Status.CONFIRMED);
@@ -809,7 +837,7 @@ public class SchoolService {
         int n = 0;
         for (Long id : in == null || in.ids() == null ? List.<Long>of() : in.ids()) {
             AttendanceEntry e = ofMySchool(id, p);
-            if (e.getStatus() == AttendanceEntry.Status.PENDING) {
+            if (e.getStatus() == AttendanceEntry.Status.PENDING && e.getPlacementId() == null) {
                 confirmOne(e, p);
                 n++;
             }
@@ -826,6 +854,7 @@ public class SchoolService {
         String reason = in == null || in.reason() == null ? "" : in.reason().trim();
         if (reason.isEmpty()) throw new IllegalArgumentException("Say why, so the student knows");
         if (reason.length() > 300) throw new IllegalArgumentException("Up to 300 characters");
+        notPlacement(e);
         if (e.getStatus() == AttendanceEntry.Status.OPEN) throw new IllegalArgumentException(e.getStudentName() + " is still clocked in");
         e.setStatus(AttendanceEntry.Status.REJECTED);
         e.setRejectReason(reason);
@@ -1007,7 +1036,8 @@ public class SchoolService {
         }
         m.put("students", rows);
         boolean canConfirm = AccessRules.isAdmin(p) || AccessRules.can(p, Permission.ATTENDANCE_CONFIRM);
-        m.put("pendingCount", canConfirm ? entries.findBySalonIdAndStatusInOrderByDayAscIdAsc(salon, List.of(AttendanceEntry.Status.PENDING)).size() : 0);
+        m.put("pendingCount", canConfirm ? entries.findBySalonIdAndStatusInOrderByDayAscIdAsc(salon, List.of(AttendanceEntry.Status.PENDING)).stream()
+                .filter(e -> e.getPlacementId() == null).count() : 0);
         m.put("canConfirm", canConfirm);
         m.put("canSettings", AccessRules.isAdmin(p) || AccessRules.can(p, Permission.ANALYTICS_VIEW));
         return m;

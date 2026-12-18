@@ -93,4 +93,10 @@ public class ServiceLog {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
+    /** Done at a partner salon on placement: the salon confirms it. */
+    @Column(name = "placement_id")
+    private Long placementId;
+
+    @Column(name = "place_name", length = 150)
+    private String placeName;
 }

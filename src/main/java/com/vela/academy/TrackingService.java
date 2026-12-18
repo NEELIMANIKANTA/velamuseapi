@@ -55,6 +55,7 @@ public class TrackingService {
     private final ServiceCounter counter;
     private final ConsultationRecordRepository consultations;
     private final PermissionResolver permissions;
+    private final com.vela.placement.PlacementService placements;
     private final org.springframework.beans.factory.ObjectProvider<com.vela.school.EnrolmentService> enrolments;
 
     // ------------------------------------------------------------------ access
@@ -439,6 +440,8 @@ public class TrackingService {
         m.put("source", l.getSource());
         m.put("status", l.getStatus());
         m.put("note", l.getNote());
+        m.put("placementId", l.getPlacementId());
+        m.put("placeName", l.getPlaceName());
         m.put("addedByName", l.getAddedByName());
         m.put("confirmedByName", l.getConfirmedByName());
         m.put("createdAt", l.getCreatedAt());
@@ -446,7 +449,7 @@ public class TrackingService {
         return m;
     }
 
-    public record LogInput(Long studentId, String service, String setting, LocalDate performedOn, Integer quantity, String note) {}
+    public record LogInput(Long studentId, String service, String setting, LocalDate performedOn, Integer quantity, String note, Long placementId) {}
 
     private void fill(ServiceLog l, LogInput in, LocalDate today) {
         String service = in.service() == null ? "" : in.service().trim().replaceAll("\\s+", " ");
@@ -496,6 +499,13 @@ public class TrackingService {
         l.setSource(ServiceLog.Source.MANUAL);
         l.setAddedByUserId(p.getUserId());
         l.setAddedByName(p.getFullName());
+        if (self && in.placementId() != null) {
+            // done at a partner salon: counts toward the school, and the salon confirms it
+            com.vela.placement.Placement pl = placements.studentPlacement(student.getUserId(), in.placementId(), l.getPerformedOn(), false);
+            if (!java.util.Objects.equals(pl.getSchoolId(), l.getSalonId())) throw new IllegalArgumentException("This placement is from another school");
+            l.setPlacementId(pl.getId());
+            l.setPlaceName(placements.salonName(pl));
+        }
         if (self) {
             l.setStatus(ServiceLog.Status.PENDING);
         } else {
@@ -537,6 +547,9 @@ public class TrackingService {
         ServiceLog l = logs.findById(id).orElseThrow(() -> new IllegalArgumentException("Entry not found"));
         if (!sameSalon(p, l.getSalonId())) throw new AccessDeniedException("This entry belongs to another school");
         if (Objects.equals(l.getStudentUserId(), p.getUserId())) throw new AccessDeniedException("You can't confirm your own services");
+        if (l.getPlacementId() != null && l.getStatus() != ServiceLog.Status.CONFIRMED) {
+            throw new IllegalArgumentException(l.getPlaceName() + " confirms the services done there");
+        }
         if (l.getStatus() != ServiceLog.Status.CONFIRMED) {
             l.setStatus(ServiceLog.Status.CONFIRMED);
             l.setConfirmedByUserId(p.getUserId());
@@ -554,7 +567,8 @@ public class TrackingService {
                 ? logs.findByStatusOrderByCreatedAtAsc(ServiceLog.Status.PENDING)
                 : scope.filter(p, salonOf(p, salonId), logs.findBySalonIdAndStatusOrderByCreatedAtAsc(salonOf(p, salonId), ServiceLog.Status.PENDING),
                         ServiceLog::getStudentUserId);
-        return list.stream().map(l -> entryJson(l, p)).toList();
+        // services at a partner salon are confirmed by the salon, not here
+        return list.stream().filter(l -> l.getPlacementId() == null).map(l -> entryJson(l, p)).toList();
     }
 
     public record SkillInput(Long studentId, String service, Integer level, String note) {}

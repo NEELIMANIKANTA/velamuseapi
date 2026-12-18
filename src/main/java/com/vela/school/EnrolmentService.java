@@ -53,6 +53,7 @@ public class EnrolmentService {
     private final ServiceCounter counter;
     private final Notifier notifier;
     private final SchoolService school;
+    private final com.vela.placement.PlacementService placementsSvc;
     private final JoinRequestRepository joinRequests;
     private final com.vela.repository.SalonRepository salons;
     private final MembershipService memberships;
@@ -576,6 +577,7 @@ public class EnrolmentService {
 
         // Hours stop when the student is paused or finishes.
         if (!to.current() || to == EnrolmentStatus.ON_HOLD) school.endOpenClockIn(u.getUserId());
+        if (to.past()) placementsSvc.endForStudent(u.getUserId(), "No longer a student at " + Objects.toString(u.getSalon() == null ? null : u.getSalon().getName(), "the school"));
 
         apply(u, sp, from, to, reason, date, p.getUserId(), p.getFullName(), today);
 
@@ -640,6 +642,7 @@ public class EnrolmentService {
         LocalDate today = counter.today(salonOf(u));
         if (!u.isActive() && !from.past()) {
             school.endOpenClockIn(u.getUserId());
+            placementsSvc.endForStudent(u.getUserId(), "Their school account was turned off");
             apply(u, sp, from, EnrolmentStatus.WITHDRAWN, "Account turned off on Team", today, p.getUserId(), p.getFullName(), today);
             sp.setAccountOffByStatus(true);
             progressRepo.save(sp);

@@ -86,4 +86,12 @@ public class AttendanceEntry {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    /** Hours at a partner salon on placement (they still count toward this school's total). */
+    @Column(name = "placement_id")
+    private Long placementId;
+
+    /** The salon's name, shown as "at [salon]". */
+    @Column(name = "place_name", length = 150)
+    private String placeName;
 }

@@ -54,8 +54,8 @@ public class SchoolController {
     }
 
     @PostMapping("/me/clock-in")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> clockIn() {
-        return ResponseEntity.ok(ApiResponse.ok(school.clockIn(), "Clocked in"));
+    public ResponseEntity<ApiResponse<Map<String, Object>>> clockIn(@RequestParam(name = "placementId", required = false) Long placementId) {
+        return ResponseEntity.ok(ApiResponse.ok(school.clockIn(placementId), "Clocked in"));
     }
 
     @PostMapping("/me/clock-out")
