@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
 public class VideoAsset {
 
     /** LESSON / PRACTICE videos, FILE = a lesson document or picture, PHOTO = a practice photo. */
-    public enum Kind { LESSON, PRACTICE, FILE, PHOTO }
+    public enum Kind { LESSON, PRACTICE, FILE, PHOTO, COURSE_VIDEO, COURSE_FILE }
 
     @Id
     @Column(length = 36)

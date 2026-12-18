@@ -93,6 +93,12 @@ public class AcademyService {
         if (kind == VideoAsset.Kind.PHOTO && !isStudent(p) && !isEducator(p)) {
             throw new AccessDeniedException("Only students can upload practice photos");
         }
+        if (kind == VideoAsset.Kind.COURSE_FILE && !courseAccess.isPublisher(p)) {
+            throw new AccessDeniedException("Only approved educators and the Admin can add course files");
+        }
+        if (kind != VideoAsset.Kind.FILE && kind != VideoAsset.Kind.PHOTO && kind != VideoAsset.Kind.COURSE_FILE) {
+            throw new IllegalArgumentException("Upload videos with the video upload");
+        }
         if (file == null || file.isEmpty()) throw new IllegalArgumentException("No file was sent");
         String type = typeOf(file);
         String ext;
@@ -106,7 +112,7 @@ public class AcademyService {
             if (ext == null) throw new IllegalArgumentException("Please upload a PDF, picture, PowerPoint, Word, Excel or text file");
         }
         String id = UUID.randomUUID().toString();
-        String folder = kind == VideoAsset.Kind.FILE ? "lesson-files" : "practice-photos";
+        String folder = kind == VideoAsset.Kind.FILE ? "lesson-files" : kind == VideoAsset.Kind.COURSE_FILE ? "course-files" : "practice-photos";
         String salonPart = p.getSalonId() != null ? p.getSalonId().toString() : "platform";
         String key = folder + "/" + salonPart + "/" + id + "." + ext;
         try (InputStream in = file.getInputStream()) {
@@ -123,6 +129,10 @@ public class AcademyService {
     @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.context.annotation.Lazy
     private com.vela.billing.BillingService billing;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.vela.market.CourseAccess courseAccess;
 
     private final VideoStore store;
     private final com.vela.school.StudentScope scope;
@@ -193,6 +203,12 @@ public class AcademyService {
         if (kind == VideoAsset.Kind.PRACTICE && !isStudent(p) && !isEducator(p)) {
             throw new AccessDeniedException("Only students can upload practice videos");
         }
+        if (kind == VideoAsset.Kind.COURSE_VIDEO && !courseAccess.isPublisher(p)) {
+            throw new AccessDeniedException("Only approved educators and the Admin can upload course videos");
+        }
+        if (kind != VideoAsset.Kind.LESSON && kind != VideoAsset.Kind.PRACTICE && kind != VideoAsset.Kind.COURSE_VIDEO) {
+            throw new IllegalArgumentException("Upload files with the file upload");
+        }
         if (file == null || file.isEmpty()) throw new IllegalArgumentException("No video was sent");
         if (file.getSize() > MAX_VIDEO_BYTES) {
             throw new IllegalArgumentException("Video is larger than 100 MB. Please compress it and try again.");
@@ -201,7 +217,7 @@ public class AcademyService {
         if (!VIDEO_TYPES.contains(type)) throw new IllegalArgumentException("Please upload an MP4 or MOV video");
 
         String id = UUID.randomUUID().toString();
-        String folder = kind == VideoAsset.Kind.LESSON ? "lessons" : "practice";
+        String folder = kind == VideoAsset.Kind.LESSON ? "lessons" : kind == VideoAsset.Kind.COURSE_VIDEO ? "course-videos" : "practice";
         String salonPart = p.getSalonId() != null ? p.getSalonId().toString() : "platform";
         String key = folder + "/" + salonPart + "/" + id + (type.equals("video/quicktime") ? ".mov" : ".mp4");
         try (InputStream in = file.getInputStream()) {
@@ -222,6 +238,11 @@ public class AcademyService {
         UserPrincipal p = access.current();
         VideoAsset v = videos.findById(videoId).orElseThrow(() -> new IllegalArgumentException("Video not found"));
         if (AccessRules.isAdmin(p) || Objects.equals(v.getOwnerUserId(), p.getUserId())) return v;
+        if (v.getKind() == VideoAsset.Kind.COURSE_VIDEO || v.getKind() == VideoAsset.Kind.COURSE_FILE) {
+            // Marketplace media: open only when the course step (or cover) is open to this person.
+            if (courseAccess.canOpenMedia(p, videoId)) return v;
+            throw new AccessDeniedException("Get this course to open it");
+        }
         if (isEducator(p) && (v.getSalonId() == null || Objects.equals(v.getSalonId(), p.getSalonId()))) return v;
         if (v.getKind() == VideoAsset.Kind.LESSON && isStudent(p)) {
             boolean assigned = lessons.findByVideoId(videoId).stream()
@@ -576,7 +597,7 @@ public class AcademyService {
         m.put("sizeBytes", v.getSizeBytes());
         m.put("durationSeconds", v.getDurationSeconds());
         m.put("streamPath", "/academy/videos/" + v.getId() + "/stream");
-        if (v.getKind() == VideoAsset.Kind.FILE || v.getKind() == VideoAsset.Kind.PHOTO) {
+        if (v.getKind() == VideoAsset.Kind.FILE || v.getKind() == VideoAsset.Kind.PHOTO || v.getKind() == VideoAsset.Kind.COURSE_FILE) {
             m.put("fileName", v.getFileName());
             m.put("contentType", v.getContentType());
         }

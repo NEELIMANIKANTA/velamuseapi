@@ -41,6 +41,7 @@ public class BillingService {
         put("RECORDS", "Consultation records");
         put("SUPERVISION", "Supervised student consultations");
         put("ACADEMY", "Academy lessons and practice");
+        put("MARKETPLACE", "Marketplace courses");
     }});
 
     private static final Set<Subscription.Status> LIVE = EnumSet.of(
@@ -56,6 +57,7 @@ public class BillingService {
     private final SecretBox box;
     private final StripeClient stripe;
     private final org.springframework.beans.factory.ObjectProvider<com.vela.home.PackagePurchaseService> packagePurchases;
+    private final org.springframework.beans.factory.ObjectProvider<com.vela.market.MarketPayments> marketPayments;
 
     @Value("${vela.app.web-url:${VELA_WEB_APP_URL:http://127.0.0.1:4180}}")
     private String webUrl;
@@ -833,6 +835,7 @@ public class BillingService {
         JsonNode event = tools.jackson.databind.json.JsonMapper.builder().build().readTree(payload);
         String type = event.path("type").asText();
         if (packagePurchases.getIfAvailable() != null && packagePurchases.getObject().handleStripeEvent(event, null)) return;
+        if (marketPayments.getIfAvailable() != null && marketPayments.getObject().handleStripeEvent(event)) return;
         String subId = subscriptionIdOf(event);
         if (!subId.isEmpty()) {
             try {

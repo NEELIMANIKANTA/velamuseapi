@@ -204,7 +204,8 @@ public class AcademyController {
     @PostMapping(value = "/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ApiResponse<Map<String, Object>>> uploadFile(@RequestPart("file") MultipartFile file,
                                                                        @RequestParam("kind") String kind) throws IOException {
-        VideoAsset.Kind k = "PHOTO".equalsIgnoreCase(kind) ? VideoAsset.Kind.PHOTO : VideoAsset.Kind.FILE;
+        VideoAsset.Kind k = "PHOTO".equalsIgnoreCase(kind) ? VideoAsset.Kind.PHOTO
+                : "COURSE_FILE".equalsIgnoreCase(kind) ? VideoAsset.Kind.COURSE_FILE : VideoAsset.Kind.FILE;
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(academy.uploadFile(file, k), "File uploaded"));
     }
 
