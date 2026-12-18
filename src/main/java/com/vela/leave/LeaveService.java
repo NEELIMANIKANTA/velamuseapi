@@ -88,7 +88,8 @@ public class LeaveService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> mine() {
         UserPrincipal p = access.current();
-        return leaves.findByUserIdOrderByStartDateDesc(p.getUserId()).stream().map(l -> json(l, null)).toList();
+        return leaves.findByUserIdOrderByStartDateDesc(p.getUserId()).stream()
+                .filter(l -> com.vela.school.EnrolmentService.atSalon(l.getSalonId(), p.getSalonId())).map(l -> json(l, null)).toList();
     }
 
     /** The requester withdraws a pending request, or an approved one that hasn't started. */
@@ -137,7 +138,8 @@ public class LeaveService {
         } else if (isAdmin(p) || can(p, Permission.LEAVE_APPROVE_STAFF) || can(p, Permission.LEAVE_APPROVE_STUDENTS)) {
             list = leaves.findBySalonIdAndStatusOrderByStartDateAsc(p.getSalonId(), LeaveRequest.Status.PENDING);
         } else if (can(p, Permission.LEAVE_APPROVE_MENTEES)) {
-            List<Long> mentees = mentors.findByMentorUserId(p.getUserId()).stream().map(StudentMentor::getStudentUserId).toList();
+            List<Long> mentees = mentors.findByMentorUserId(p.getUserId()).stream()
+                    .filter(sm -> com.vela.school.EnrolmentService.atSalon(sm.getSalonId(), p.getSalonId())).map(StudentMentor::getStudentUserId).toList();
             list = mentees.isEmpty() ? List.of()
                     : leaves.findByUserIdInAndStatusOrderByStartDateAsc(mentees, LeaveRequest.Status.PENDING);
         } else {

@@ -61,6 +61,7 @@ public class StudentIntakeService {
     private final EmailService email;
     private final PasswordResetService passwords;
     private final Notifier notifier;
+    private final SchoolMembershipRepository memberships;
 
     // ------------------------------------------------------------------ who may add, and where
 
@@ -133,6 +134,8 @@ public class StudentIntakeService {
     // ------------------------------------------------------------------ duplicate checks
 
     /**
+     * INVITE: an account at another school (or business); the school can invite them, and they join when they accept.
+     * INVITED: that invite is already waiting.
      * NEW: can be added. CLIENT: a client of this school; they keep their account and get the student role.
      * Everything else stops the add: STUDENT (already a current student here), PAST (a past student here; restore
      * them from their page), PENDING (signed up with the link and waiting for approval), OTHER (an account at another
@@ -163,6 +166,27 @@ public class StudentIntakeService {
             if (clientOnly && (here || theirSalon == null) && existing.isActive() && !"DELETED".equals(existing.getAuthProvider())) {
                 return new Check("CLIENT", existing.getFullName() + " is a client here. They keep their account and also become a student.",
                         existing.getUserId(), same);
+            }
+            boolean gone = "DELETED".equals(existing.getAuthProvider()) || existing.getDeletedAt() != null;
+            if (here && !gone) {
+                return new Check("OTHER", existing.getFullName() + " is already part of this school with another role. Use a different email, or ask Vela Muse support.",
+                        null, same);
+            }
+            if (!gone && !existing.hasRole(Role.ROLE_ADMIN)) {
+                var place = memberships.findByUserIdAndSalonId(existing.getUserId(), salon).orElse(null);
+                if (place != null && place.getStatus() == SchoolMembership.Status.ACTIVE) {
+                    return place.getRoles().contains(Role.ROLE_STUDENT)
+                            ? new Check("STUDENT", existing.getFullName() + " is already a student here (working at another school now).", existing.getUserId(), same)
+                            : new Check("OTHER", existing.getFullName() + " is already part of this school with another role.", null, same);
+                }
+                if (place != null && place.getStatus() == SchoolMembership.Status.INVITED) {
+                    return new Check("INVITED", existing.getFullName() + " has an invite to this school already, waiting for them to accept.",
+                            existing.getUserId(), same);
+                }
+                String where = existing.getSalon() == null ? "" : " at " + existing.getSalon().getName();
+                // One login across schools: they join when they accept.
+                return new Check("INVITE", existing.getFullName() + " already has a Vela Muse account" + where
+                        + ". Send them an invite to join this school; they join when they accept.", existing.getUserId(), same);
             }
             return new Check("OTHER", "This email already has a Vela Muse account with another business or role. Use a different email, or ask Vela Muse support.",
                     null, same);

@@ -65,6 +65,7 @@ public class SchoolService {
     private final PracticeActivityRepository activities;
     private final ServiceLogRepository serviceLogs;
     private final com.vela.service.AuditLogService audit;
+    private final MembershipService memberships;
 
     // ------------------------------------------------------------------ access
 
@@ -505,11 +506,15 @@ public class SchoolService {
     // ------------------------------------------------------------------ one student's page (student and staff)
 
     private Map<String, Object> studentPage(User u, UserPrincipal viewer, boolean staff) {
-        Long salon = salonOf(u);
+        // Staff see their own school's record of the student; the student sees the school they're in now.
+        Long salon = EnrolmentService.viewSchool(viewer, u);
+        boolean elsewhere = !Objects.equals(salon, salonOf(u));
         SchoolSettings s = settings(salon);
         LocalDate today = counter.today(salon);
-        List<AttendanceEntry> list = entries.findByStudentUserIdOrderByDayDescIdDesc(u.getUserId());
-        StudentProgress prog = progressRepo.findById(u.getUserId()).orElse(null);
+        List<AttendanceEntry> list = entries.findByStudentUserIdOrderByDayDescIdDesc(u.getUserId()).stream()
+                .filter(e -> EnrolmentService.atSchool(e.getSalonId(), salon, u)).toList();
+        StudentProgress prog = elsewhere ? memberships.keptProgress(salon, List.of(u.getUserId())).get(u.getUserId())
+                : progressRepo.findById(u.getUserId()).orElse(null);
         Hours h = hoursOf(s, prog, list, today);
         Map<String, Object> m = new LinkedHashMap<>();
         Map<String, Object> st = new LinkedHashMap<>();
@@ -535,7 +540,9 @@ public class SchoolService {
         m.put("hours", hoursJson(h));
         m.put("enrolment", EnrolmentService.block(u, prog, s));
         m.put("roadmap", roadmapJson(salon, prog, h));
-        m.put("suggestions", gaps(salon, serviceLogs.findByStudentUserIdOrderByPerformedOnDescIdDesc(u.getUserId()), h.projected(), today));
+        m.put("suggestions", gaps(salon, serviceLogs.findByStudentUserIdOrderByPerformedOnDescIdDesc(u.getUserId()).stream()
+                .filter(l -> EnrolmentService.atSchool(l.getSalonId(), salon, u)).toList(), h.projected(), today));
+        m.put("nowAt", elsewhere ? memberships.currentSchoolName(u) : null);
         m.put("entries", list.stream().limit(60).map(e -> entryJson(e, viewer)).toList());
         Map<String, Object> pr = new LinkedHashMap<>();
         pr.put("startDate", prog == null ? null : prog.getStartDate());
@@ -555,8 +562,11 @@ public class SchoolService {
     @Transactional
     public Map<String, Object> studentDetail(Long studentId) {
         UserPrincipal p = viewer();
-        Map<String, Object> m = studentPage(studentFor(p, studentId), p, true);
-        m.put("canConfirm", AccessRules.isAdmin(p) || AccessRules.can(p, Permission.ATTENDANCE_CONFIRM));
+        User u = users.findById(studentId == null ? -1L : studentId).orElseThrow(() -> new IllegalArgumentException("Student not found"));
+        boolean elsewhere = EnrolmentService.elsewhere(p, u);
+        if (elsewhere) scope.check(p, p.getSalonId(), u.getUserId());
+        Map<String, Object> m = studentPage(elsewhere ? u : studentFor(p, studentId), p, true);
+        m.put("canConfirm", !elsewhere && (AccessRules.isAdmin(p) || AccessRules.can(p, Permission.ATTENDANCE_CONFIRM)));
         return m;
     }
 
@@ -937,12 +947,15 @@ public class SchoolService {
         LocalDate today = counter.today(salon);
         List<User> list = studentsOf(salon, classId);
         Set<Long> ids = list.stream().map(User::getUserId).collect(Collectors.toSet());
+        // Only this school's hours and services: a student who moved here keeps their old school's rows there.
         Map<Long, List<AttendanceEntry>> att = ids.isEmpty() ? Map.of()
-                : entries.findByStudentUserIdIn(ids).stream().collect(Collectors.groupingBy(AttendanceEntry::getStudentUserId));
+                : entries.findByStudentUserIdIn(ids).stream().filter(e -> e.getSalonId() == null || salon.equals(e.getSalonId()))
+                .collect(Collectors.groupingBy(AttendanceEntry::getStudentUserId));
         Map<Long, StudentProgress> prog = ids.isEmpty() ? Map.of()
                 : progressRepo.findByStudentUserIdIn(ids).stream().collect(Collectors.toMap(StudentProgress::getStudentUserId, x -> x));
         Map<Long, List<ServiceLog>> logs = ids.isEmpty() ? Map.of()
-                : serviceLogs.findByStudentUserIdIn(ids).stream().collect(Collectors.groupingBy(ServiceLog::getStudentUserId));
+                : serviceLogs.findByStudentUserIdIn(ids).stream().filter(l -> l.getSalonId() == null || salon.equals(l.getSalonId()))
+                .collect(Collectors.groupingBy(ServiceLog::getStudentUserId));
         List<RoadmapStage> stageList = stages(salon);
         Map<Long, String> stageName = stageList.stream().collect(Collectors.toMap(RoadmapStage::getId, RoadmapStage::getName));
         String first = stageList.isEmpty() ? null : stageList.get(0).getName();

@@ -40,7 +40,9 @@ public class StudentScope {
 
     /** The students this viewer mentors. */
     public Set<Long> mine(UserPrincipal p) {
-        return mentors.findByMentorUserId(p.getUserId()).stream().map(StudentMentor::getStudentUserId).collect(Collectors.toSet());
+        // Only at the school they're working in now (an instructor may teach at several).
+        return mentors.findByMentorUserId(p.getUserId()).stream().filter(sm -> EnrolmentService.atSalon(sm.getSalonId(), p.getSalonId()))
+                .map(StudentMentor::getStudentUserId).collect(Collectors.toSet());
     }
 
     /** The items whose student this viewer may see (all of them when the school isn't limited). */

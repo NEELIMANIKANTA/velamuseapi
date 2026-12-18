@@ -369,7 +369,7 @@ public class JoinService {
         for (Role role : List.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST)) {
             for (User u : users.findBySalonIdAndRole(salon, role)) {
                 if (!u.isActive() || !sent.add(u.getUserId())) continue;
-                Set<Permission> has = permissions.effective(u);
+                Set<Permission> has = permissions.effectiveAt(u, salon);
                 if (has.contains(Permission.STUDENTS_MANAGE) || has.contains(Permission.TEAM_MANAGE)) notifier.inbox(u.getUserId(), "SCHOOL", title, body, link);
             }
         }

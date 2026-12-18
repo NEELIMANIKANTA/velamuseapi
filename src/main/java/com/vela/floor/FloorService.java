@@ -114,7 +114,7 @@ public class FloorService {
         if (need == HelpRequest.Need.OTHER && note == null) throw new IllegalArgumentException("Add a short note when you pick Other");
         String station = trim(in.station(), 20, "The station");
         Instant now = Instant.now();
-        for (HelpRequest r : help.findTop5ByRequesterUserIdOrderByCreatedAtDesc(p.getUserId())) {
+        for (HelpRequest r : help.findTop5ByRequesterUserIdOrderByCreatedAtDesc(p.getUserId()).stream().filter(r -> com.vela.school.EnrolmentService.atSalon(r.getSalonId(), p.getSalonId())).toList()) {
             if (r.active() && r.getCreatedAt().isAfter(now.minus(WINDOW))) {
                 throw new IllegalArgumentException("You already have a help request open. Cancel it before sending another.");
             }
@@ -143,7 +143,7 @@ public class FloorService {
     public Map<String, Object> myHelp() {
         UserPrincipal p = onFloor();
         Instant since = Instant.now().minus(WINDOW);
-        List<HelpRequest> recent = help.findTop5ByRequesterUserIdOrderByCreatedAtDesc(p.getUserId());
+        List<HelpRequest> recent = help.findTop5ByRequesterUserIdOrderByCreatedAtDesc(p.getUserId()).stream().filter(r -> com.vela.school.EnrolmentService.atSalon(r.getSalonId(), p.getSalonId())).toList();
         HelpRequest active = recent.stream().filter(r -> r.active() && r.getCreatedAt().isAfter(since)).findFirst().orElse(null);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("active", active == null ? null : helpView(active, p));

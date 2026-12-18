@@ -68,7 +68,9 @@ public class StudentProfileService {
         UserPrincipal p = access.current();
         User u = enrolments.visibleStudent(studentId);
         Long id = u.getUserId();
-        Long salon = u.getSalon() == null ? null : u.getSalon().getSalonId();
+        // Staff see their own school's records (a student may have moved on to another school); the Admin, the current one.
+        Long salon = EnrolmentService.viewSchool(p, u);
+        java.util.function.Predicate<Long> here = rowSalon -> EnrolmentService.atSchool(rowSalon, salon, u);
 
         Map<String, Object> m = new LinkedHashMap<>(enrolments.detail(id));
         m.put("email", u.getEmail());
@@ -79,7 +81,7 @@ public class StudentProfileService {
         m.put("canSeeAccount", AccessRules.isAdmin(p) || AccessRules.can(p, Permission.TEAM_MANAGE));
 
         // Instructor and classes
-        Long mentorId = mentors.findByStudentUserId(id).stream().map(sm -> sm.getMentorUserId()).filter(Objects::nonNull).findFirst().orElse(null);
+        Long mentorId = mentors.findByStudentUserId(id).stream().filter(sm -> here.test(sm.getSalonId())).map(sm -> sm.getMentorUserId()).filter(Objects::nonNull).findFirst().orElse(null);
         if (mentorId != null) {
             User mu = users.findById(mentorId).orElse(null);
             m.put("mentor", mu == null ? null : Map.of("userId", mu.getUserId(), "fullName", Objects.toString(mu.getFullName(), ""),
@@ -92,10 +94,10 @@ public class StudentProfileService {
         m.put("classes", classMembers.findByStudentUserIdIn(List.of(id)).stream().map(cm -> classNames.get(cm.getClassId()))
                 .filter(Objects::nonNull).sorted(String.CASE_INSENSITIVE_ORDER).toList());
 
-        m.put("practice", practice(id));
-        m.put("services", services(id));
-        m.put("consultations", consultations(id));
-        m.put("leave", leave(id, salon));
+        m.put("practice", practice(id, here));
+        m.put("services", services(id, here));
+        m.put("consultations", consultations(id, here));
+        m.put("leave", leave(id, salon, here));
         m.put("portfolio", portfolio(id));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> history = (List<Map<String, Object>>) m.get("history");
@@ -103,8 +105,8 @@ public class StudentProfileService {
         return m;
     }
 
-    private Map<String, Object> practice(Long id) {
-        List<PracticeSubmission> subs = practice.findByStudentUserIdOrderByCreatedAtDesc(id);
+    private Map<String, Object> practice(Long id, java.util.function.Predicate<Long> here) {
+        List<PracticeSubmission> subs = practice.findByStudentUserIdOrderByCreatedAtDesc(id).stream().filter(x -> here.test(x.getSalonId())).toList();
         List<Integer> marks = subs.stream().map(PracticeSubmission::getGrade).filter(Objects::nonNull).toList();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("submitted", subs.size());
@@ -123,7 +125,7 @@ public class StudentProfileService {
             r.put("at", s.getCreatedAt());
             return r;
         }).toList());
-        List<SkillGrade> skills = new ArrayList<>(grades.findByStudentUserId(id));
+        List<SkillGrade> skills = new ArrayList<>(grades.findByStudentUserId(id).stream().filter(x -> here.test(x.getSalonId())).toList());
         skills.sort(Comparator.comparing(g -> Objects.toString(g.getService(), ""), String.CASE_INSENSITIVE_ORDER));
         m.put("skills", skills.stream().map(g -> {
             Map<String, Object> r = new LinkedHashMap<>();
@@ -137,8 +139,8 @@ public class StudentProfileService {
         return m;
     }
 
-    private Map<String, Object> services(Long id) {
-        List<ServiceLog> all = logs.findByStudentUserIdOrderByPerformedOnDescIdDesc(id);
+    private Map<String, Object> services(Long id, java.util.function.Predicate<Long> here) {
+        List<ServiceLog> all = logs.findByStudentUserIdOrderByPerformedOnDescIdDesc(id).stream().filter(x -> here.test(x.getSalonId())).toList();
         int confirmed = 0, onClients = 0;
         Map<String, Integer> byService = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (ServiceLog l : all) {
@@ -168,8 +170,9 @@ public class StudentProfileService {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> consultations(Long id) {
-        List<ConsultationRecord> all = consultations.findTop200ByCreatedByUserIdOrStylistIdOrderByCreatedAtDesc(id, id);
+    private Map<String, Object> consultations(Long id, java.util.function.Predicate<Long> here) {
+        List<ConsultationRecord> all = consultations.findTop200ByCreatedByUserIdOrStylistIdOrderByCreatedAtDesc(id, id).stream()
+                .filter(x -> here.test(x.getSalonId())).toList();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("total", all.size());
         m.put("signed", all.stream().filter(r -> r.getSignedAt() != null).count());
@@ -195,8 +198,8 @@ public class StudentProfileService {
         return m;
     }
 
-    private Map<String, Object> leave(Long id, Long salon) {
-        List<LeaveRequest> all = leave.findByUserIdOrderByStartDateDesc(id);
+    private Map<String, Object> leave(Long id, Long salon, java.util.function.Predicate<Long> here) {
+        List<LeaveRequest> all = leave.findByUserIdOrderByStartDateDesc(id).stream().filter(x -> here.test(x.getSalonId())).toList();
         int year = LocalDate.now().getYear();
         long daysOff = all.stream().filter(l -> l.getStatus() == LeaveRequest.Status.APPROVED && l.getStartDate() != null && l.getEndDate() != null)
                 .mapToLong(l -> {

@@ -48,7 +48,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("SELECT DISTINCT u FROM User u JOIN u.roles r WHERE r = :role")
     List<User> findAllWithRole(@Param("role") Role role);
 
-    @Query("SELECT u FROM User u JOIN u.roles r WHERE u.salon.salonId = :salonId AND r = :role")
+    /**
+     * Everyone with this role at the salon or school: people working there now, and people who belong to it but are
+     * working in another of their schools (their role there is kept in school_memberships). Students count only at
+     * the school they're in now; the Students list adds their places at other schools itself.
+     */
+    @Query("SELECT DISTINCT u FROM User u LEFT JOIN u.salon s LEFT JOIN u.roles r WHERE (s.salonId = :salonId AND r = :role)"
+            + " OR EXISTS (SELECT 1 FROM SchoolMembership m JOIN m.roles mr WHERE m.userId = u.userId AND m.salonId = :salonId"
+            + " AND m.status = com.vela.school.SchoolMembership.Status.ACTIVE AND mr = :role AND mr <> com.vela.entity.Role.ROLE_STUDENT AND (s IS NULL OR s.salonId <> :salonId))")
     List<User> findBySalonIdAndRole(@Param("salonId") Long salonId, @Param("role") Role role);
 
     /** Users of one salon, optionally filtered by role and/or search text (used for managers). */

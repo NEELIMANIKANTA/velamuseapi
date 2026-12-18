@@ -38,6 +38,7 @@ public class EmailService {
     public static final String CONSULTATION_SUMMARY = "CONSULTATION_SUMMARY";
     public static final String BUSINESS_MESSAGE = "BUSINESS_MESSAGE";
     public static final String STUDENT_WELCOME = "STUDENT_WELCOME";
+    public static final String SCHOOL_INVITE = "SCHOOL_INVITE";
     public static final String JOIN_CODE = "JOIN_CODE";
     public static final String JOIN_APPROVED = "JOIN_APPROVED";
     public static final String JOIN_DECLINED = "JOIN_DECLINED";
@@ -165,6 +166,27 @@ public class EmailService {
 
                     From {{senderName}} at {{salonName}}. You can also read it in the {{appName}} app.""",
                     "name,title,message,senderName,salonName,appName,supportEmail"),
+            new Default(SCHOOL_INVITE, "Invite to another school",
+                    "Sent when a school invites someone who already has an account. They join only if they accept.",
+                    "{{salonName}} invited you to join them on {{appName}}",
+                    """
+                    <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#241C16">
+                      <h2 style="font-family:Georgia,serif;font-weight:600">Join {{salonName}}</h2>
+                      <p>Hi {{name}},</p>
+                      <p>{{inviterName}} invited you to join {{salonName}} on {{appName}} as {{roleName}}. You keep the same sign-in, and your other schools stay as they are.</p>
+                      <p style="margin:28px 0"><a href="{{inviteLink}}" style="background:#241C16;color:#ffffff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">See the invite</a></p>
+                      <p style="font-size:13px;color:#6B5E52">You can also accept it in the {{appName}} app. If you weren't expecting this, you can decline it or ignore this email.<br>If the button doesn't work, copy this link into your browser:<br>{{inviteLink}}</p>
+                      <p style="font-size:13px;color:#6B5E52">{{salonName}} · {{appName}}</p>
+                    </div>""",
+                    """
+                    Hi {{name}},
+
+                    {{inviterName}} invited you to join {{salonName}} on {{appName}} as {{roleName}}. You keep the same sign-in, and your other schools stay as they are.
+
+                    See the invite: {{inviteLink}}
+
+                    You can also accept it in the {{appName}} app. If you weren't expecting this, you can decline it or ignore this email.""",
+                    "name,inviterName,salonName,roleName,inviteLink,appName,supportEmail"),
             new Default(STUDENT_WELCOME, "Welcome, new student",
                     "Sent when a school adds a student (one by one or from a file). The student chooses a password with the link.",
                     "Welcome to {{salonName}} on {{appName}}",

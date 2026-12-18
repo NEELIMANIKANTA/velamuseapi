@@ -400,6 +400,7 @@ public class AcademyService {
     public List<Map<String, Object>> myAssignments() {
         UserPrincipal p = access.current();
         return assignments.findByStudentUserIdOrderByCreatedAtDesc(p.getUserId()).stream()
+                .filter(a -> com.vela.school.EnrolmentService.atSalon(a.getSalonId(), p.getSalonId()))
                 .map(a -> {
                     Lesson l = lessons.findById(a.getLessonId()).orElse(null);
                     if (l == null) return null;
@@ -487,7 +488,8 @@ public class AcademyService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> myPractice() {
         UserPrincipal p = access.current();
-        return practice.findByStudentUserIdOrderByCreatedAtDesc(p.getUserId()).stream().map(this::practiceJson).toList();
+        return practice.findByStudentUserIdOrderByCreatedAtDesc(p.getUserId()).stream()
+                .filter(x -> com.vela.school.EnrolmentService.atSalon(x.getSalonId(), p.getSalonId())).map(this::practiceJson).toList();
     }
 
     // ------------------------------------------------------------------ grading

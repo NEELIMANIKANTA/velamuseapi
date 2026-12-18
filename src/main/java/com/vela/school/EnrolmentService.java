@@ -55,6 +55,8 @@ public class EnrolmentService {
     private final SchoolService school;
     private final JoinRequestRepository joinRequests;
     private final com.vela.repository.SalonRepository salons;
+    private final MembershipService memberships;
+    private final SchoolMembershipRepository membershipRepo;
 
     // ------------------------------------------------------------------ reading
 
@@ -138,12 +140,74 @@ public class EnrolmentService {
 
     private User studentFor(UserPrincipal p, Long studentId) {
         User u = users.findById(studentId == null ? -1L : studentId).orElseThrow(() -> new IllegalArgumentException("Student not found"));
-        if (!u.hasRole(Role.ROLE_STUDENT)) throw new IllegalArgumentException(u.getFullName() + " is not a student");
-        if (!AccessRules.isAdmin(p) && !Objects.equals(p.getSalonId(), salonOf(u))) {
+        boolean elsewhere = elsewhere(p, u);
+        if (!elsewhere && !u.hasRole(Role.ROLE_STUDENT)) throw new IllegalArgumentException(u.getFullName() + " is not a student");
+        if (!AccessRules.isAdmin(p) && !Objects.equals(p.getSalonId(), salonOf(u)) && !elsewhere) {
             throw new AccessDeniedException("This student belongs to another school");
         }
-        scope.check(p, salonOf(u), u.getUserId());
+        scope.check(p, viewSchool(p, u), u.getUserId());
         return u;
+    }
+
+    /** A student of the viewer's school who is working in another of their schools now (their record here is kept). */
+    static boolean elsewhere(UserPrincipal p, User u) {
+        return p != null && !AccessRules.isAdmin(p) && p.getSalonId() != null && !Objects.equals(p.getSalonId(), salonOf(u))
+                && MembershipService.holdsElsewhere(u, p.getSalonId(), Role.ROLE_STUDENT);
+    }
+
+    /** The school whose records a page shows: the viewer's own school for staff, else the student's current school. */
+    static Long viewSchool(UserPrincipal p, User u) {
+        return p != null && !AccessRules.isAdmin(p) && p.getSalonId() != null && !Objects.equals(p.getUserId(), u.getUserId())
+                ? p.getSalonId() : salonOf(u);
+    }
+
+    /** The student's progress at a school: the live row at their current school, else the copy kept with their place there. */
+    StudentProgress progressAt(User u, Long salon) {
+        if (Objects.equals(salon, salonOf(u))) return progressRepo.findById(u.getUserId()).orElse(null);
+        return memberships.keptProgress(salon, List.of(u.getUserId())).get(u.getUserId());
+    }
+
+    /** A row with no school counts everywhere (rows from before schools were recorded). */
+    public static boolean atSalon(Long rowSalon, Long salon) {
+        return rowSalon == null || salon == null || rowSalon.equals(salon);
+    }
+
+    /** Whether an attendance (or other) row belongs to this school; rows without a school belong to the current one. */
+    static boolean atSchool(Long rowSalon, Long salon, User u) {
+        return rowSalon == null ? Objects.equals(salon, salonOf(u)) : rowSalon.equals(salon);
+    }
+
+    /** Everyone with a place as a student at the school: working there now, or working in another school now. */
+    private record Roster(List<User> all, Map<Long, StudentProgress> prog, Map<Long, List<AttendanceEntry>> att, Set<Long> elsewhere) {}
+
+    private Roster roster(Long salon, java.util.function.Function<List<User>, List<User>> filter) {
+        List<User> here = users.findBySalonIdAndRole(salon, Role.ROLE_STUDENT).stream().filter(u -> !placeholder(u)).toList();
+        Set<Long> hereIds = here.stream().map(User::getUserId).collect(Collectors.toSet());
+        List<Long> keptIds = new ArrayList<>();
+        for (SchoolMembership m : membershipRepo.findBySalonIdAndStatusIn(salon, List.of(SchoolMembership.Status.ACTIVE))) {
+            if (m.getRoles().contains(Role.ROLE_STUDENT) && !hereIds.contains(m.getUserId())) keptIds.add(m.getUserId());
+        }
+        List<User> found = new ArrayList<>(here);
+        if (!keptIds.isEmpty()) users.findAllById(keptIds).forEach(u -> {
+            if (!placeholder(u) && !Objects.equals(salonOf(u), salon)) found.add(u);
+        });
+        List<User> all = filter.apply(found);
+        Set<Long> ids = all.stream().map(User::getUserId).collect(Collectors.toSet());
+        Map<Long, StudentProgress> prog = new HashMap<>();
+        Set<Long> elsewhere = new HashSet<>();
+        Map<Long, User> byId = new HashMap<>();
+        for (User u : all) {
+            byId.put(u.getUserId(), u);
+            if (!Objects.equals(salonOf(u), salon)) elsewhere.add(u.getUserId());
+        }
+        if (!ids.isEmpty()) {
+            for (StudentProgress sp : progressRepo.findByStudentUserIdIn(ids)) if (!elsewhere.contains(sp.getStudentUserId())) prog.put(sp.getStudentUserId(), sp);
+            prog.putAll(memberships.keptProgress(salon, elsewhere));
+        }
+        Map<Long, List<AttendanceEntry>> att = ids.isEmpty() ? Map.of() : entries.findByStudentUserIdIn(ids).stream()
+                .filter(e -> atSchool(e.getSalonId(), salon, byId.get(e.getStudentUserId())))
+                .collect(Collectors.groupingBy(AttendanceEntry::getStudentUserId));
+        return new Roster(all, prog, att, elsewhere);
     }
 
     // ------------------------------------------------------------------ the Students list
@@ -207,13 +271,11 @@ public class EnrolmentService {
         SchoolSettings s = settings(salon);
         LocalDate today = counter.today(salon);
 
-        List<User> all = scope.filter(p, salon, users.findBySalonIdAndRole(salon, Role.ROLE_STUDENT).stream().filter(u -> !placeholder(u)).toList(),
-                User::getUserId);
+        Roster ro = roster(salon, list -> scope.filter(p, salon, list, User::getUserId));
+        List<User> all = ro.all();
         Set<Long> ids = all.stream().map(User::getUserId).collect(Collectors.toSet());
-        Map<Long, StudentProgress> prog = ids.isEmpty() ? Map.of()
-                : progressRepo.findByStudentUserIdIn(ids).stream().collect(Collectors.toMap(StudentProgress::getStudentUserId, x -> x));
-        Map<Long, List<AttendanceEntry>> att = ids.isEmpty() ? Map.of()
-                : entries.findByStudentUserIdIn(ids).stream().collect(Collectors.groupingBy(AttendanceEntry::getStudentUserId));
+        Map<Long, StudentProgress> prog = ro.prog();
+        Map<Long, List<AttendanceEntry>> att = ro.att();
         Map<Long, Long> mentorOf = new HashMap<>();
         for (StudentMentor sm : mentors.findBySalonId(salon)) mentorOf.put(sm.getStudentUserId(), sm.getMentorUserId());
         Map<Long, String> mentorName = new HashMap<>();
@@ -298,6 +360,8 @@ public class EnrolmentService {
             r.put("requiredHours", h.requiredHours());
             r.put("percent", h.requiredHours() == 0 ? 100 : Math.min(100, (int) Math.floor(h.totalMin() * 100.0 / (h.requiredHours() * 60))));
             r.put("projected", st == EnrolmentStatus.ACTIVE ? h.projected() : null);
+            // Working in another of their schools now: their record here can be read, not changed.
+            r.put("nowAt", ro.elsewhere().contains(u.getUserId()) ? memberships.currentSchoolName(u) : null);
             rows.add(r);
         }
         rows.sort(Comparator.comparing(r -> Objects.toString(r.get("fullName"), ""), String.CASE_INSENSITIVE_ORDER));
@@ -375,12 +439,10 @@ public class EnrolmentService {
         SchoolSettings s = settings(salon);
         LocalDate today = counter.today(salon);
         java.time.YearMonth thisMonth = java.time.YearMonth.from(today);
-        List<User> all = users.findBySalonIdAndRole(salon, Role.ROLE_STUDENT).stream().filter(u -> !placeholder(u)).toList();
-        Set<Long> ids = all.stream().map(User::getUserId).collect(Collectors.toSet());
-        Map<Long, StudentProgress> prog = ids.isEmpty() ? Map.of()
-                : progressRepo.findByStudentUserIdIn(ids).stream().collect(Collectors.toMap(StudentProgress::getStudentUserId, x -> x));
-        Map<Long, List<AttendanceEntry>> att = ids.isEmpty() ? Map.of()
-                : entries.findByStudentUserIdIn(ids).stream().collect(Collectors.groupingBy(AttendanceEntry::getStudentUserId));
+        Roster ro = roster(salon, list -> list);
+        List<User> all = ro.all();
+        Map<Long, StudentProgress> prog = ro.prog();
+        Map<Long, List<AttendanceEntry>> att = ro.att();
         int newThisMonth = 0, completedThisYear = 0, waiting = 0;
         List<Map<String, Object>> soon = new ArrayList<>();
         for (User u : all) {
@@ -438,16 +500,20 @@ public class EnrolmentService {
     public Map<String, Object> detail(Long studentId) {
         UserPrincipal p = viewer();
         User u = studentFor(p, studentId);
-        SchoolSettings s = settings(salonOf(u));
-        Map<String, Object> m = block(u, progressRepo.findById(u.getUserId()).orElse(null), s);
+        Long view = viewSchool(p, u);
+        boolean elsewhere = !Objects.equals(view, salonOf(u));
+        SchoolSettings s = settings(view);
+        Map<String, Object> m = block(u, progressAt(u, view), s);
         m.put("userId", u.getUserId());
         m.put("fullName", u.getFullName());
         m.put("accountActive", u.isActive());
         // Added by the school and hasn't chosen a password yet: the school can send the welcome link again.
         m.put("needsPassword", (u.getPasswordHash() == null || u.getPasswordHash().isBlank())
                 && (u.getAuthProvider() == null || "LOCAL".equalsIgnoreCase(u.getAuthProvider())));
-        m.put("history", events.findByStudentUserIdOrderByAtDescIdDesc(u.getUserId()).stream().map(e -> eventJson(e, s)).toList());
-        m.put("canChange", canChange(p));
+        m.put("history", events.findByStudentUserIdOrderByAtDescIdDesc(u.getUserId()).stream()
+                .filter(e -> atSchool(e.getSalonId(), view, u)).map(e -> eventJson(e, s)).toList());
+        m.put("canChange", canChange(p) && !elsewhere);
+        m.put("nowAt", elsewhere ? memberships.currentSchoolName(u) : null);
         return m;
     }
 
@@ -466,6 +532,11 @@ public class EnrolmentService {
         UserPrincipal p = access.current();
         if (!canChange(p)) throw new AccessDeniedException("Your role doesn't allow changing a student's place at the school");
         access.requireNotSelf(studentId, "change the school status of");
+        User mine = users.findById(studentId).orElseThrow(() -> new IllegalArgumentException("Student not found"));
+        if (elsewhere(p, mine)) {
+            throw new IllegalArgumentException(mine.getFullName() + " is at " + memberships.currentSchoolName(mine)
+                    + " now. Their record here is kept as it is.");
+        }
         User u = access.requireCanManage(studentId);
         if (!u.hasRole(Role.ROLE_STUDENT)) throw new IllegalArgumentException(u.getFullName() + " is not a student");
         if (placeholder(u)) throw new IllegalArgumentException("This account was deleted by its owner");
@@ -529,7 +600,9 @@ public class EnrolmentService {
         sp.setStatusByName(byName);
         sp.setFinishedOn(to.past() ? date : null);
 
-        boolean onlyStudent = u.getRoles() != null && u.getRoles().size() == 1 && u.hasRole(Role.ROLE_STUDENT);
+        boolean onlyStudent = u.getRoles() != null && u.getRoles().size() == 1 && u.hasRole(Role.ROLE_STUDENT)
+                && membershipRepo.findByUserIdAndStatus(u.getUserId(), SchoolMembership.Status.ACTIVE).stream()
+                        .noneMatch(m -> !Objects.equals(m.getSalonId(), salonOf(u))); // another school keeps the account on
         if (to.past()) {
             if (onlyStudent) {
                 if (u.isActive()) {

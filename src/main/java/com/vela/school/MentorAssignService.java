@@ -69,7 +69,9 @@ public class MentorAssignService {
 
     /** Still teaches at this school: switched on, a stylist, and at the same school. */
     public static boolean teaches(User m, Long salon) {
-        return m != null && m.isActive() && m.hasRole(Role.ROLE_STYLIST) && salon != null && Objects.equals(salonOf(m), salon);
+        if (m == null || !m.isActive() || salon == null) return false;
+        if (Objects.equals(salonOf(m), salon)) return m.hasRole(Role.ROLE_STYLIST);
+        return MembershipService.holdsElsewhere(m, salon, Role.ROLE_STYLIST); // they teach here but work in another school now
     }
 
     static String word(Salon s) {

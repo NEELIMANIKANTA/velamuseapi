@@ -41,6 +41,10 @@ public class Notification {
     @Column(name = "image_url", length = 200)
     private String imageUrl;
 
+    /** The school or salon it's about, so people in several schools see where it came from. */
+    @Column(name = "salon_id")
+    private Long salonId;
+
     @Column(name = "read_at")
     private LocalDateTime readAt;
 

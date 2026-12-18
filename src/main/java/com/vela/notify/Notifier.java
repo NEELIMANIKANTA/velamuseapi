@@ -31,11 +31,26 @@ public class Notifier {
     private final SmsSender sms;
     private final PushSender push;
     private final PushTokenRepository pushTokens;
+    private final com.vela.school.SchoolMembershipRepository memberships;
+    private final com.vela.repository.SalonRepository salons;
 
     /** Inbox only. Never fails the caller's work: a broken notification is logged and skipped. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void inbox(Long userId, String kind, String title, String body, String link) {
         inbox(userId, kind, title, body, link, null, null);
+    }
+
+    /** Inbox only, about a given school (e.g. an invite to a school the person isn't part of yet). */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void inboxAt(Long salonId, Long userId, String kind, String title, String body, String link) {
+        if (userId == null) return;
+        try {
+            inbox.save(Notification.builder().userId(userId).kind(kind).salonId(salonId != null ? salonId : schoolFor(userId))
+                    .title(cut(title, 120)).body(cut(body, 500)).link(link).build());
+            pushToPhones(userId, kind, title, body, link, null);
+        } catch (RuntimeException e) {
+            log.warn("Could not store a {} notification: {}", kind, e.getClass().getSimpleName());
+        }
     }
 
     /**
@@ -46,12 +61,28 @@ public class Notifier {
     public void inbox(Long userId, String kind, String title, String body, String link, String imageUrl, String pushImageUrl) {
         if (userId == null) return;
         try {
-            inbox.save(Notification.builder().userId(userId).kind(kind)
+            inbox.save(Notification.builder().userId(userId).kind(kind).salonId(schoolFor(userId))
                     .title(cut(title, 120)).body(cut(body, 500)).link(link).imageUrl(imageUrl).build());
             pushToPhones(userId, kind, title, body, link, pushImageUrl);
         } catch (RuntimeException e) {
             log.warn("Could not store a {} notification: {}", kind, e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * The school a notification is about: the school the person acting is working in, when the recipient belongs to it
+     * too; otherwise the recipient's current school.
+     */
+    private Long schoolFor(Long recipientId) {
+        Long actorSchool = null;
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof com.vela.security.UserPrincipal p) actorSchool = p.getSalonId();
+        User r = users.findById(recipientId).orElse(null);
+        Long theirs = r == null || r.getSalon() == null ? null : r.getSalon().getSalonId();
+        if (actorSchool == null || actorSchool.equals(theirs)) return theirs != null ? theirs : actorSchool;
+        boolean member = memberships.findByUserIdAndSalonId(recipientId, actorSchool)
+                .filter(m -> m.getStatus() != com.vela.school.SchoolMembership.Status.DECLINED).isPresent();
+        return member ? actorSchool : theirs;
     }
 
     /** Inbox, plus a text when the person agreed to this kind of text. Returns true when a text was queued. */
@@ -113,7 +144,17 @@ public class Notifier {
 
     @Transactional(readOnly = true)
     public Map<String, Object> list(Long userId) {
-        List<Map<String, Object>> items = inbox.findTop50ByUserIdOrderByCreatedAtDesc(userId).stream().map(Notifier::json).toList();
+        List<Notification> list = inbox.findTop50ByUserIdOrderByCreatedAtDesc(userId);
+        Map<Long, String> names = new HashMap<>();
+        Set<Long> ids = new HashSet<>();
+        for (Notification n : list) if (n.getSalonId() != null) ids.add(n.getSalonId());
+        if (!ids.isEmpty()) salons.findAllById(ids).forEach(s -> names.put(s.getSalonId(), s.getName()));
+        List<Map<String, Object>> items = list.stream().map(n -> {
+            Map<String, Object> m = json(n);
+            m.put("salonId", n.getSalonId());
+            m.put("salonName", n.getSalonId() == null ? null : names.get(n.getSalonId()));
+            return m;
+        }).toList();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("items", items);
         out.put("unread", inbox.countByUserIdAndReadAtIsNull(userId));

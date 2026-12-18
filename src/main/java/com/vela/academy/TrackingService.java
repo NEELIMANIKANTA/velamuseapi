@@ -277,9 +277,10 @@ public class TrackingService {
         User u = studentFor(p, studentId);
         Long salon = salonOf(u);
         LocalDate today = counter.today(salon);
-        List<LessonAssignment> mine = assignments.findByStudentUserIdOrderByCreatedAtDesc(u.getUserId());
+        List<LessonAssignment> mine = assignments.findByStudentUserIdOrderByCreatedAtDesc(u.getUserId()).stream()
+                .filter(a -> com.vela.school.EnrolmentService.atSalon(a.getSalonId(), salon)).toList();
         Map<Long, List<PracticeSubmission>> subsByAssignment = practice.findByStudentUserIdOrderByCreatedAtDesc(u.getUserId()).stream()
-                .filter(s -> s.getAssignmentId() != null).collect(Collectors.groupingBy(PracticeSubmission::getAssignmentId));
+                .filter(s -> s.getAssignmentId() != null && com.vela.school.EnrolmentService.atSalon(s.getSalonId(), salon)).collect(Collectors.groupingBy(PracticeSubmission::getAssignmentId));
         Map<Long, Lesson> lessonById = new HashMap<>();
         for (Lesson l : lessons.findAllById(mine.stream().map(LessonAssignment::getLessonId).collect(Collectors.toSet()))) {
             lessonById.put(l.getId(), l);
@@ -341,9 +342,12 @@ public class TrackingService {
         LocalDate week = today.with(DayOfWeek.MONDAY);
         LocalDate month = today.withDayOfMonth(1);
         ServiceList list = serviceList(salon);
-        List<ServiceLog> entries = logs.findByStudentUserIdOrderByPerformedOnDescIdDesc(u.getUserId());
+        List<ServiceLog> entries = logs.findByStudentUserIdOrderByPerformedOnDescIdDesc(u.getUserId()).stream()
+                .filter(l -> com.vela.school.EnrolmentService.atSalon(l.getSalonId(), salon)).toList();
         Map<String, SkillGrade> skillByService = new LinkedHashMap<>();
-        for (SkillGrade s : skills.findByStudentUserId(u.getUserId())) skillByService.putIfAbsent(key(s.getService()), s);
+        for (SkillGrade s : skills.findByStudentUserId(u.getUserId())) {
+            if (com.vela.school.EnrolmentService.atSalon(s.getSalonId(), salon)) skillByService.putIfAbsent(key(s.getService()), s);
+        }
 
         Map<String, Map<String, Object>> rows = new LinkedHashMap<>();
         Function<String, Map<String, Object>> row = name -> rows.computeIfAbsent(key(name), k -> {
@@ -568,7 +572,7 @@ public class TrackingService {
         String note = in.note() == null || in.note().isBlank() ? null : in.note().trim();
         if (note != null && note.length() > 300) throw new IllegalArgumentException("Keep the note under 300 characters");
         Optional<SkillGrade> existing = skills.findByStudentUserId(u.getUserId()).stream()
-                .filter(s -> key(s.getService()).equals(key(service))).findFirst();
+                .filter(s -> com.vela.school.EnrolmentService.atSalon(s.getSalonId(), salonOf(u)) && key(s.getService()).equals(key(service))).findFirst();
         if (level == 0) {
             existing.ifPresent(skills::delete);
         } else {

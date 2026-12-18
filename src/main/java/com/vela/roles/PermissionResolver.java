@@ -18,6 +18,7 @@ public class PermissionResolver {
     private final CustomRoleRepository roles;
     private final UserCustomRoleRepository assignments;
     private final com.vela.repository.UserRepository users;
+    private final com.vela.school.SchoolMembershipRepository memberships;
 
     /** The permissions a built-in role has when no custom role is given. */
     public static Set<Permission> defaults(Role role) {
@@ -59,13 +60,37 @@ public class PermissionResolver {
         return out;
     }
 
+    /** What the person may do at a school: as now when it's their current school, else from their place there. */
+    public Set<Permission> effectiveAt(User user, Long salonId) {
+        if (user == null) return EnumSet.noneOf(Permission.class);
+        Long current = user.getSalon() == null ? null : user.getSalon().getSalonId();
+        if (salonId == null || salonId.equals(current) || user.getRoles().contains(Role.ROLE_ADMIN)) return effective(user);
+        Set<Permission> out = EnumSet.noneOf(Permission.class);
+        var m = memberships.findByUserIdAndSalonId(user.getUserId(), salonId).orElse(null);
+        if (m == null || m.getStatus() != com.vela.school.SchoolMembership.Status.ACTIVE) return out;
+        Map<Role, Long> custom = new EnumMap<>(Role.class);
+        String cr = m.getCustomRoles();
+        if (cr != null) for (String part : cr.split(",")) {
+            String[] kv = part.split("=");
+            try {
+                if (kv.length == 2) custom.put(Role.valueOf(kv[0].trim()), Long.valueOf(kv[1].trim()));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        for (Role r : m.getRoles()) {
+            CustomRole c = custom.containsKey(r) ? roles.findById(custom.get(r)).filter(x -> x.getBaseRole() == r).orElse(null) : null;
+            out.addAll(c != null ? allowed(r, c.permissionSet()) : defaults(r));
+        }
+        return out;
+    }
+
     /** Active managers and stylists of a salon who hold the permission (for telling the right people about work). */
     public List<User> staffWith(Long salonId, Permission perm) {
         Map<Long, User> out = new LinkedHashMap<>();
         if (salonId == null) return List.of();
         for (Role r : List.of(Role.ROLE_MANAGER, Role.ROLE_STYLIST)) {
             for (User u : users.findBySalonIdAndRole(salonId, r)) {
-                if (u.isActive() && !out.containsKey(u.getUserId()) && effective(u).contains(perm)) out.put(u.getUserId(), u);
+                if (u.isActive() && !out.containsKey(u.getUserId()) && effectiveAt(u, salonId).contains(perm)) out.put(u.getUserId(), u);
             }
         }
         return new ArrayList<>(out.values());
