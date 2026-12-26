@@ -26,7 +26,7 @@ public class BillingSchemaFix {
         for (String table : List.of("subscription_plan", "subscription")) {
             try {
                 List<String> types = jdbc.queryForList(
-                        "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE UPPER(TABLE_NAME) = ? AND UPPER(COLUMN_NAME) = 'AUDIENCE'",
+                        "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND UPPER(TABLE_NAME) = ? AND UPPER(COLUMN_NAME) = 'AUDIENCE'",
                         String.class, table.toUpperCase(Locale.ROOT));
                 if (types.stream().noneMatch(t -> t != null && t.toLowerCase(Locale.ROOT).contains("enum"))) continue;
                 jdbc.execute("ALTER TABLE " + table + " MODIFY COLUMN audience VARCHAR(12) NOT NULL");

@@ -19,6 +19,8 @@ import java.util.Locale;
  *   <li>academy_lessons.video_id and academy_practice.video_id were NOT NULL; a lesson can now be files only, and
  *       practice can be photos only.</li>
  * </ul>
+ * Each check reads this app's own database only (TABLE_SCHEMA = DATABASE()): a copy of the database on the same
+ * server has the same tables, and reading its columns would make the fix skip the real one.
  */
 @Slf4j
 @Component
@@ -52,14 +54,14 @@ public class AcademySchemaFix {
 
     private String columnType(String table, String column) {
         List<String> t = jdbc.queryForList(
-                "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE UPPER(TABLE_NAME) = ? AND UPPER(COLUMN_NAME) = ?",
+                "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND UPPER(TABLE_NAME) = ? AND UPPER(COLUMN_NAME) = ?",
                 String.class, table.toUpperCase(Locale.ROOT), column.toUpperCase(Locale.ROOT));
         return t.isEmpty() || t.get(0) == null ? "" : t.get(0).toLowerCase(Locale.ROOT);
     }
 
     private String nullable(String table, String column) {
         List<String> t = jdbc.queryForList(
-                "SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE UPPER(TABLE_NAME) = ? AND UPPER(COLUMN_NAME) = ?",
+                "SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND UPPER(TABLE_NAME) = ? AND UPPER(COLUMN_NAME) = ?",
                 String.class, table.toUpperCase(Locale.ROOT), column.toUpperCase(Locale.ROOT));
         return t.isEmpty() ? "" : String.valueOf(t.get(0));
     }
