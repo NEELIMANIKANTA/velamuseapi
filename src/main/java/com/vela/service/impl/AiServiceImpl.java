@@ -66,6 +66,30 @@ public class AiServiceImpl implements AiService {
     @Value("${vela.ai.gemini.thinking-budget:0}")
     private int consultationThinkingBudget;
 
+    /**
+     * The app asks for an analysis as two requests sent at the same moment: the "core" half (risks, what to do today)
+     * and the "plan" half (formula, products, home care). Asked separately they often disagree, for example one says
+     * "no lightener today" and the other gives a lightener formula. When on, the plan half waits for the core half
+     * of the same analysis and is told to agree with it. The core half still shows as soon as it is ready.
+     */
+    @Value("${vela.ai.link-halves:true}")
+    private boolean linkHalves;
+
+    /** How long the plan half waits for the core half to be registered, then to finish. */
+    private static final long CORE_REGISTER_WAIT_MS = 2_500;
+    private static final long CORE_FINISH_WAIT_MS = 60_000;
+    private static final long CORE_RUN_KEEP_MS = 180_000;
+
+    /** A core half that is running or just finished, for the plan half of the same analysis to read. */
+    private record CoreRun(long startedAt, java.util.concurrent.CompletableFuture<Map<String, Object>> result) {
+    }
+
+    /**
+     * Core halves by person, consultation and client details. Kept in this server's memory only: with more than
+     * one server the halves may land on different ones, and the plan half then answers on its own as before.
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String, CoreRun> coreRuns = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** Tokens the provider reported for the last request on this thread: prompt, output, total. */
     private static final ThreadLocal<int[]> LAST_TOKENS = new ThreadLocal<>();
 
@@ -259,20 +283,123 @@ public class AiServiceImpl implements AiService {
                 : List.of();
 
         String model = gemini ? cfg.getGeminiModel() : cfg.getOpenAiModel();
+
+        // Link the two halves of one analysis: the core half registers itself, the plan half waits for it.
+        String prompt = req.getPrompt();
+        Half half = linkHalves ? halfOf(prompt) : Half.ALL;
+        String runKey = half == Half.ALL ? null : runKey(caller.getUserId(), req.getConsultationId(), prompt);
+        CoreRun mine = null;
+        long budgetMs = 90_000;
+        if (runKey != null && half == Half.CORE) {
+            long now = System.currentTimeMillis();
+            coreRuns.values().removeIf(r -> now - r.startedAt() > CORE_RUN_KEEP_MS);
+            mine = new CoreRun(now, new java.util.concurrent.CompletableFuture<>());
+            coreRuns.put(runKey, mine);
+        } else if (runKey != null) {
+            long waitStart = System.currentTimeMillis();
+            Map<String, Object> core = awaitCoreHalf(runKey);
+            if (core != null) prompt = withCoreHalf(prompt, core);
+            // The app waits 100s for an answer: time spent waiting comes out of the provider's 90s.
+            budgetMs = Math.max(30_000, budgetMs - (System.currentTimeMillis() - waitStart));
+        }
+
         long start = System.currentTimeMillis();
         LAST_TOKENS.remove();
-        String text;
+        Duration timeout = Duration.ofMillis(budgetMs);
         try {
-            text = gemini
-                    ? callGemini(key, model, req.getPrompt(), images, true, Math.max(0, consultationThinkingBudget), Duration.ofSeconds(90))
-                    : callOpenAi(key, model, req.getPrompt(), images, true, Duration.ofSeconds(90));
-        } catch (RuntimeException e) {
-            logUsage("CONSULTATION", req.getSalonId(), req.getConsultationId(), cfg.getProvider(), model, images.size(), start, false, e.getMessage());
-            throw e;
-        }
-        logUsage("CONSULTATION", req.getSalonId(), req.getConsultationId(), cfg.getProvider(), model, images.size(), start, true, null);
+            String text;
+            try {
+                text = gemini
+                        ? callGemini(key, model, prompt, images, true, Math.max(0, consultationThinkingBudget), timeout)
+                        : callOpenAi(key, model, prompt, images, true, timeout);
+            } catch (RuntimeException e) {
+                logUsage("CONSULTATION", req.getSalonId(), req.getConsultationId(), cfg.getProvider(), model, images.size(), start, false, e.getMessage());
+                throw e;
+            }
+            logUsage("CONSULTATION", req.getSalonId(), req.getConsultationId(), cfg.getProvider(), model, images.size(), start, true, null);
 
-        return parseJsonObject(text);
+            Map<String, Object> answer = parseJsonObject(text);
+            if (mine != null) mine.result().complete(answer);
+            return answer;
+        } finally {
+            // A core half that failed must not leave the plan half waiting.
+            if (mine != null && !mine.result().isDone()) mine.result().complete(null);
+        }
+    }
+
+    // ------------------------------------------------------------------ the two halves of one analysis
+
+    enum Half {CORE, PLAN, ALL}
+
+    /** Which half a prompt asks for, read from the answer keys listed at its end. */
+    static Half halfOf(String prompt) {
+        int at = prompt == null ? -1 : prompt.lastIndexOf("Output strict JSON");
+        if (at < 0) return Half.ALL;
+        String keys = prompt.substring(at);
+        boolean core = keys.contains("\"detectedConflicts\":");
+        boolean plan = keys.contains("\"agreedFormula\":");
+        return core == plan ? Half.ALL : core ? Half.CORE : Half.PLAN;
+    }
+
+    /**
+     * The same for both halves of one analysis: the person, the consultation and the client details (everything
+     * before the last "TASK:" is identical in both prompts). Null when the prompt has no task section.
+     */
+    static String runKey(Long userId, String consultationId, String prompt) {
+        int task = prompt.lastIndexOf("\nTASK:");
+        if (task < 0) return null;
+        String details = prompt.substring(0, task);
+        return userId + "|" + (consultationId == null ? "" : consultationId.trim()) + "|" + details.length() + ":" + details.hashCode();
+    }
+
+    /** The core half's answer for this analysis, or null when there is none in time (the plan half then answers alone). */
+    private Map<String, Object> awaitCoreHalf(String runKey) {
+        try {
+            long deadline = System.currentTimeMillis() + CORE_REGISTER_WAIT_MS;
+            CoreRun run;
+            while ((run = coreRuns.get(runKey)) == null && System.currentTimeMillis() < deadline) Thread.sleep(100);
+            if (run == null) return null;
+            Map<String, Object> answer = run.result().get(CORE_FINISH_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            coreRuns.remove(runKey, run); // one plan half per core half: a later analysis starts fresh
+            return answer;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            return null;
+        }
+    }
+
+    /** The plan prompt with the core half's decisions added just before its task, and the instruction to agree with them. */
+    static String withCoreHalf(String prompt, Map<String, Object> core) {
+        StringBuilder risks = new StringBuilder();
+        if (core.get("detectedConflicts") instanceof List<?> list) {
+            for (Object o : list) {
+                if (!(o instanceof Map<?, ?> c)) continue;
+                if (risks.length() > 0) risks.append(" | ");
+                risks.append('[').append(clip(c.get("severity"), 20)).append("] ").append(clip(c.get("title"), 160))
+                        .append(": ").append(clip(c.get("action"), 400));
+            }
+        }
+        String today = clip(core.get("whatToDoToday"), 3000);
+        if (risks.length() == 0 && today.isEmpty()) return prompt;
+        String block = """
+
+                ALREADY DECIDED FOR THIS CLIENT (the first half of this analysis; the stylist reads it on the same page as your answer):
+                - Risks found: %s
+                - What to do today: %s
+                YOUR ANSWER MUST AGREE WITH IT:
+                - Do not include a chemical step (lightener, colour, perm, relaxer, smoothing) that the plan above postpones, rules out or makes wait for a test. If the plan above only tests or treats today, "agreedFormula" gives today's test and treatment formula and says the full formula is decided after the result.
+                - Wherever the plan above states a colour level or shade, a developer strength, a processing time, a guard or a length, use the same one. Add detail; never change it.
+                - "sixBuckets.serviceToday", "maintenanceCycle" and "prescribedProducts" describe the same service as the plan above.
+                """.formatted(risks.length() == 0 ? "none" : risks, today.isEmpty() ? "not given" : today);
+        int task = prompt.lastIndexOf("\nTASK:");
+        return task < 0 ? prompt + block : prompt.substring(0, task) + block + prompt.substring(task);
+    }
+
+    private static String clip(Object value, int max) {
+        String s = value == null ? "" : value.toString().replaceAll("\\s+", " ").trim();
+        return s.length() <= max ? s : s.substring(0, max) + "...";
     }
 
     private static int count(Object v) {
