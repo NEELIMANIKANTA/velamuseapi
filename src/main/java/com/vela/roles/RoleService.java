@@ -58,12 +58,38 @@ public class RoleService {
     public Map<String, Object> mine() {
         UserPrincipal p = access.current();
         User u = users.findById(p.getUserId()).orElseThrow(() -> new AccessDeniedException("Authentication required"));
+        boolean admin = u.getRoles() != null && u.getRoles().contains(Role.ROLE_ADMIN);
         Map<String, Object> custom = new LinkedHashMap<>();
-        resolver.customRolesOf(u).forEach((base, r) -> custom.put(base.name(), Map.of("id", r.getId(), "name", r.getName())));
+        CustomRole viewed = resolver.viewedCustomRole(u);
+        if (!admin) {
+            resolver.customRolesOf(u).forEach((base, r) -> custom.put(base.name(), Map.of("id", r.getId(), "name", r.getName())));
+        } else if (viewed != null) {
+            custom.put(viewed.getBaseRole().name(), Map.of("id", viewed.getId(), "name", viewed.getName()));
+        }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("permissions", resolver.effective(u).stream().map(Enum::name).sorted().toList());
+        out.put("permissions", resolver.acting(u).stream().map(Enum::name).sorted().toList());
         out.put("customRoles", custom);
+        if (admin) {
+            // Every way an admin can look at the app: each built-in role they hold, then that role's named roles.
+            List<CustomRole> named = resolver.viewableCustomRoles(u);
+            List<Map<String, Object>> views = new ArrayList<>();
+            for (Role r : List.of(Role.ROLE_ADMIN, Role.ROLE_MANAGER, Role.ROLE_STYLIST, Role.ROLE_STUDENT, Role.ROLE_CLIENT)) {
+                if (!u.getRoles().contains(r)) continue;
+                views.add(view(r, null));
+                for (CustomRole c : named) if (c.getBaseRole() == r) views.add(view(r, c));
+            }
+            out.put("viewRoles", views);
+            out.put("viewing", view(p.getActiveRole(), viewed));
+        }
         return out;
+    }
+
+    private static Map<String, Object> view(Role role, CustomRole named) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("role", role == null ? null : role.name());
+        m.put("customRoleId", named == null ? null : named.getId());
+        m.put("name", named == null ? null : named.getName());
+        return m;
     }
 
     /** Roles a salon can use (its own and the admin's), with how many people hold each. */

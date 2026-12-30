@@ -31,20 +31,28 @@ public class UserPrincipal implements UserDetails {
     }
 
     public UserPrincipal(User user, Set<com.vela.roles.Permission> permissions) {
+        this(user, permissions, null);
+    }
+
+    /**
+     * @param viewAs an admin using the app as this role alone, so they see and can do exactly what a person with that
+     *               role can (see PermissionResolver.viewAs); null for everyone else
+     */
+    public UserPrincipal(User user, Set<com.vela.roles.Permission> permissions, Role viewAs) {
         this.userId = user.getUserId();
         this.salonId = user.getSalon() != null ? user.getSalon().getSalonId() : null;
         this.email = user.getEmail();
         this.password = user.getPasswordHash();
         this.fullName = user.getFullName();
-        this.roles = user.getRoles();
+        this.roles = viewAs != null ? Set.of(viewAs) : user.getRoles();
         this.activeRole = user.getActiveRole() != null ? user.getActiveRole() :
                 (user.getRoles() != null && !user.getRoles().isEmpty() ? user.getRoles().iterator().next() : Role.ROLE_CLIENT);
         this.active = user.isActive();
         this.passwordChangedAt = user.getPasswordChangedAt();
         this.permissions = permissions != null ? Set.copyOf(permissions) : Set.of();
         Set<GrantedAuthority> auth = new java.util.HashSet<>();
-        if (user.getRoles() != null) {
-            user.getRoles().forEach(r -> auth.add(new SimpleGrantedAuthority(r.name())));
+        if (this.roles != null) {
+            this.roles.forEach(r -> auth.add(new SimpleGrantedAuthority(r.name())));
         } else {
             auth.add(new SimpleGrantedAuthority(Role.ROLE_CLIENT.name()));
         }

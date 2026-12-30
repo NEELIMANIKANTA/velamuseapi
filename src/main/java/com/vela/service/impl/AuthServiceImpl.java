@@ -43,6 +43,7 @@ public class AuthServiceImpl implements AuthService {
     private final com.vela.security.AppleIdTokenVerifier appleIdTokenVerifier;
     private final com.vela.security.AppleSignInService appleSignInService;
     private final com.vela.school.EnrolmentService enrolments;
+    private final com.vela.roles.PermissionResolver permissionResolver;
 
     /**
      * Anyone may sign up as a client. Stylists, students, managers and admins are added by their business (Team,
@@ -87,7 +88,8 @@ public class AuthServiceImpl implements AuthService {
                 new UsernamePasswordAuthenticationToken(cleanEmail, request.getPassword())
         );
 
-        UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
+        // The token lists every role the person holds, whatever role they were last using the app as.
+        UserPrincipal principal = new UserPrincipal(existingUser);
         String token = tokenProvider.generateToken(principal);
 
         // Record device login in user_devices table
@@ -349,7 +351,15 @@ public class AuthServiceImpl implements AuthService {
             throw new IllegalArgumentException("You're no longer a current student at your school");
         }
 
+        // An admin may look at the app as one of their business's named roles (for example "Instructor").
+        Long customRoleId = request.getCustomRoleId();
+        if (customRoleId != null && permissionResolver.viewableCustomRoles(user).stream()
+                .noneMatch(r -> r.getId().equals(customRoleId) && r.getBaseRole() == request.getTargetRole())) {
+            throw new IllegalArgumentException("That role can't be used here");
+        }
+
         user.setActiveRole(request.getTargetRole());
+        user.setActiveCustomRoleId(customRoleId);
         user = userRepository.save(user);
 
         UserPrincipal principal = new UserPrincipal(user);

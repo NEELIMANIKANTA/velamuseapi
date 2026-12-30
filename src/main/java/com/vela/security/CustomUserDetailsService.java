@@ -22,6 +22,7 @@ public class CustomUserDetailsService implements UserDetailsService {
         String cleanEmail = email != null ? email.trim().toLowerCase() : "";
         User user = userRepository.findByEmail(cleanEmail)
                 .orElseThrow(() -> new UsernameNotFoundException("Invalid username and password"));
-        return new UserPrincipal(user, permissions.effective(user));
+        // An admin who switched to another role is that role for this request, nothing more.
+        return new UserPrincipal(user, permissions.acting(user), com.vela.roles.PermissionResolver.viewAs(user));
     }
 }

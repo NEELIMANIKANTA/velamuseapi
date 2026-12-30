@@ -48,6 +48,49 @@ public class PermissionResolver {
         return out;
     }
 
+    /**
+     * An admin who has switched to another role uses the app as that role alone, so they see exactly what a person
+     * with that role sees. Returns that role; null for everyone else, and for an admin in the Admin view.
+     */
+    public static Role viewAs(User user) {
+        if (user == null || user.getRoles() == null || !user.getRoles().contains(Role.ROLE_ADMIN)) return null;
+        Role active = user.getActiveRole();
+        if (active == null || active == Role.ROLE_ADMIN || !user.getRoles().contains(active)) return null;
+        // Staff roles work inside one business: an admin who belongs to none keeps the admin's reach.
+        if (active != Role.ROLE_CLIENT && user.getSalon() == null) return null;
+        return active;
+    }
+
+    /** The named role an admin is viewing as (for example "Instructor"); null for the plain built-in role. */
+    public CustomRole viewedCustomRole(User user) {
+        Role view = viewAs(user);
+        if (view == null || user.getActiveCustomRoleId() == null) return null;
+        Long salon = user.getSalon() == null ? null : user.getSalon().getSalonId();
+        return roles.findById(user.getActiveCustomRoleId())
+                .filter(r -> r.getBaseRole() == view && (r.getSalonId() == null || r.getSalonId().equals(salon)))
+                .orElse(null);
+    }
+
+    /** Named roles an admin can view as: their business's (and the platform-wide ones) for the built-in roles they hold. */
+    public List<CustomRole> viewableCustomRoles(User user) {
+        if (user == null || user.getRoles() == null || !user.getRoles().contains(Role.ROLE_ADMIN)) return List.of();
+        Long salon = user.getSalon() == null ? null : user.getSalon().getSalonId();
+        List<CustomRole> list = salon == null ? roles.platformWide() : roles.visibleTo(salon);
+        return list.stream().filter(r -> r.getBaseRole() != Role.ROLE_ADMIN && user.getRoles().contains(r.getBaseRole())).toList();
+    }
+
+    /**
+     * What the signed-in person may do right now. The same as {@link #effective} for everyone except an admin
+     * viewing as another role, who gets only that role's permissions. Use {@link #effective} when asking what
+     * some other person is allowed to do.
+     */
+    public Set<Permission> acting(User user) {
+        Role view = viewAs(user);
+        if (view == null) return effective(user);
+        CustomRole c = viewedCustomRole(user);
+        return c != null ? allowed(view, c.permissionSet()) : defaults(view);
+    }
+
     public Set<Permission> effective(User user) {
         Set<Permission> out = EnumSet.noneOf(Permission.class);
         if (user == null || user.getRoles() == null) return out;

@@ -57,6 +57,13 @@ public class User {
     @Column(name = "active_role", length = 30)
     private Role activeRole;
 
+    /**
+     * For an admin looking at the app as a named role (for example "Instructor"): that role's id. It counts only
+     * while it matches the active built-in role; empty means the plain built-in role.
+     */
+    @Column(name = "active_custom_role_id")
+    private Long activeCustomRoleId;
+
     @Column(name = "auth_provider", length = 30)
     @Builder.Default
     private String authProvider = "LOCAL"; // LOCAL, GOOGLE, APPLE
